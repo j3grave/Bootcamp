@@ -121,14 +121,13 @@ Cada notebook tem um script equivalente, e os dois usam as mesmas funções de `
 git clone https://github.com/j3grave/Bootcamp.git
 cd Bootcamp/telco-churn-retention
 
-python -m venv .venv
+python scripts/setup_env.py    # no Windows, se houver várias versões: py -3.13 scripts/setup_env.py
+
 # Windows:      .venv\Scripts\activate
 # macOS/Linux:  source .venv/bin/activate
-
-pip install -r requirements-lock.txt
-pip install -e .          # opcional: torna telco_churn importável em qualquer pasta
-nbstripout --install      # uma vez por clone: limpa os outputs dos notebooks em cada commit
 ```
+
+O script cria o `.venv`, instala o `requirements-lock.txt` e o pacote, regista o kernel `telco-churn` dos notebooks e corre o `nbstripout --install`. Com `--app` instala também o Gradio. Se o `.venv` já existir, só atualiza.
 
 ### 2. Pipeline
 
