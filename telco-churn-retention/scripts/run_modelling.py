@@ -20,6 +20,7 @@ import matplotlib
 matplotlib.use("Agg")
 
 import pandas as pd
+from sklearn.metrics import roc_auc_score
 
 from telco_churn import features, model_plots, modelling, plots, retention, scoring
 from telco_churn.config import ARTIFACTS_DIR, DATA_PROCESSED, TAB_DIR, ensure_dirs
@@ -73,7 +74,7 @@ def stage_cv(d):
 def cv_plots(d, cv_table, oof, best, cut) -> None:
     """Gráficos e tabelas da comparação em validação cruzada."""
     y = d.train[d.TARGET]
-    model_plots.plot_cv_comparison(cv_table, show=False)
+    model_plots.plot_cv_comparison(cv_table, best=best, show=False)
     std = cv_table[[f"{m}_std" for m in modelling.METRICS]]
     std.columns = list(modelling.METRICS)
     model_plots.plot_metrics_panel(modelling.metrics_view(cv_table), std=std,
@@ -140,6 +141,33 @@ def stage_holdout(d, models, best, model_sat, thresholds):
     plots.plot_ranking(importance.head(20), f"Permutation importance — {best} (queda de AUC, holdout)",
                        "27_importancia_permutacao", highlight=set(d.CAT), show=False)
     return holdout, holdout_est, p_test
+
+
+def stage_fairness(d, best_params, best, p_test, cut) -> pd.DataFrame:
+    """Auditoria de equidade no holdout e custo de retirar Age e Married do modelo."""
+    step("Auditoria de equidade...")
+    merged = pd.read_csv(DATA_PROCESSED / "telco_merged_full.csv", keep_default_na=False,
+                         na_values=[""]).set_index("Customer ID")
+    raw = merged.loc[d.test["Customer ID"]]
+    groups = pd.DataFrame({"Gender": raw["Gender"].to_numpy(),
+                           "Faixa etária": modelling.age_band(raw["Age"]).to_numpy(),
+                           "Married": raw["Married"].to_numpy()})
+    fairness = modelling.fairness_table(d.test[d.TARGET], p_test, groups, cut)
+    fairness.to_csv(TAB_DIR / "16_equidade_holdout.csv")
+
+    # Variante sem Age e Married: se o AUC quase não mudar, a decisão de os manter é discutível
+    sensitive = ["Age", "Married"]
+    num = [c for c in d.NUM if c not in sensitive]
+    cat = [c for c in d.CAT if c not in sensitive]
+    model_wo = modelling.build_models(num, cat, best_params, baseline=False)[best]
+    p_wo = modelling.fit_predict({"sem": model_wo}, d.train[num + cat], d.train[d.TARGET],
+                                 d.test[num + cat])["sem"]
+    pd.DataFrame({
+        "auc_holdout": [roc_auc_score(d.test[d.TARGET], p_test),
+                        roc_auc_score(d.test[d.TARGET], p_wo)]},
+        index=[f"{best} (com Age e Married)", f"{best} (sem Age e Married)"],
+    ).to_csv(TAB_DIR / "16b_variante_sem_atributos_sensiveis.csv")
+    return fairness
 
 
 def stage_retention(d, test_est, p_test_est):
@@ -235,6 +263,7 @@ def main() -> None:
     best_params, models, cv_table, best, reason, thresholds = stage_cv(d)
     model_sat = stage_satisfaction(d, best_params, cv_table, best, args.rapido)
     holdout, holdout_est, p_test = stage_holdout(d, models, best, model_sat, thresholds)
+    stage_fairness(d, best_params, best, p_test, thresholds["top 20% dos estabelecidos"])
     est = features.is_established(d.test).to_numpy()
     r = stage_retention(d, d.test[est], p_test[est])
     rule, onboarding_joined = stage_onboarding(d)

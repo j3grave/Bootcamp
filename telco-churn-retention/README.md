@@ -180,7 +180,7 @@ python app/app.py        # http://127.0.0.1:7860, com o modelo de outputs/artifa
 | 4 | União | Merge com `validate="one_to_one"` / `"many_to_one"`: uma linha por cliente |
 | 5 | Qualidade | Missing, strings vazias, confirmação das derivações documentadas |
 | 6 | População e target | Exclui `Joined`, cria o target, documenta o artefacto do tenure ≤ 3 |
-| 7 | Papéis das variáveis | id, leakage, benchmark, redundante, numérica ou categórica |
+| 7 | Papéis das variáveis | id, leakage, benchmark, redundante, atributo protegido, numérica ou categórica |
 | 8 | Numéricas | Skew, % de zeros, outliers IQR, distribuições por target, Spearman |
 | 9 | Categóricas | Dicionário de categorias, Stayed vs Churned, Cramér's V |
 | 10 | Leakage | Verificação de Satisfaction Score e Churn Score |
@@ -299,6 +299,28 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 - **Quantos contactar.** Depende de dois pressupostos que o dataset não tem, a taxa de sucesso e o custo por contacto. Estão em `retention.CENARIOS`, em três cenários. Decidimos contactar quando P × CLTV × taxa de sucesso > custo.
 - **Ações por segmento** (`suggest_action`) e **regra de onboarding** são hipóteses. A importância das variáveis mostra o que o modelo usa, não o efeito de as mudar. Cada ação deve ser testada com um grupo de controlo sorteado (por exemplo, 20% de cada segmento sem contacto).
 
+### Equidade e uso responsável de IA
+
+O modelo decide quem recebe um contacto ou um desconto, por isso verificámos se trata os grupos de clientes da mesma forma.
+
+- **`Gender` saiu do modelo.** É um atributo protegido e não tem poder preditivo (Cramér's V = 0,006). Retirá-lo mudou o AUC em CV de 0,938 para 0,937.
+- **`Age` e `Married` ficam, auditados.** Sem eles o AUC no holdout desce só de 0,935 para 0,933 (`16b_variante_sem_atributos_sensiveis.csv`), mas a auditoria não mostra tratamento desigual. Fica como decisão do negócio retirá-los na mesma.
+- **Auditoria no holdout** (`16_equidade_holdout.csv`, também na secção 8.1 do notebook 02):
+
+| Grupo | Clientes | Churn real | P média | AUC | Sinalizados (top 20%) |
+|---|---:|---:|---:|---:|---:|
+| Female | 636 | 28,0% | 27,8% | 0,933 | 25,6% |
+| Male | 682 | 28,7% | 29,1% | 0,937 | 28,2% |
+| < 30 anos | 275 | 22,9% | 24,3% | 0,940 | 23,3% |
+| 30–64 anos | 850 | 27,3% | 27,2% | 0,928 | 24,6% |
+| 65+ anos | 193 | 40,9% | 39,9% | 0,949 | 42,5% |
+| Not married | 674 | 36,9% | 37,6% | 0,919 | 35,9% |
+| Married | 644 | 19,4% | 18,9% | 0,950 | 17,5% |
+
+  O AUC fica entre 0,92 e 0,95 em todos os grupos e a P média acompanha o churn real (calibração por grupo). Os clientes com 65+ anos são mais sinalizados porque saem mais, não acima do seu churn real. O recall no corte da capacidade é mais alto nos 65+ (87%) do que nos 30–64 (71%): uma campanha pela lista apanha proporcionalmente mais churners mais velhos.
+- **Supervisão humana.** O modelo ordena; a equipa de retenção decide o contacto e a oferta. As ações por segmento são hipóteses a testar com grupo de controlo.
+- **IA no desenvolvimento.** Usámos assistentes de IA (Claude) para rever código, documentação e gráficos. Todas as alterações foram revistas pela equipa, passam nos testes (`pytest`) e as decisões de modelação são nossas.
+
 ### Limitações
 
 - **Brier e log loss da IBM** são indicativos: o score / 100 não é uma probabilidade. A comparação justa é por ROC AUC, PR AUC e curva de captura.
@@ -324,6 +346,8 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 | `19_regra_onboarding` | Segmentos de onboarding e taxa de saída |
 | `20_cenarios_custo_beneficio` | N a contactar por cenário |
 | `21_acoes_sugeridas` | Top-N do cenário Base por ação |
+| `16_equidade_holdout` | Churn real, P média, AUC, % sinalizados e recall por género, faixa etária e estado civil |
+| `16b_variante_sem_atributos_sensiveis` | AUC no holdout com e sem `Age` e `Married` |
 
 | Gráficos (`outputs/figures/`) | O que mostra |
 |---|---|
@@ -350,6 +374,8 @@ Também gera `outputs/artifacts/final_model.joblib` e, em `data/processed/`, `pr
 | Deixar o `CLTV` fora das features | É usado na priorização, P(churn) × CLTV |
 | Deixar o `Satisfaction Score` fora | Scores 1–2 dão 100% de churn; com ele o AUC sobe para 0,996, sinal de leakage |
 | Remover `Under 30`, `Senior Citizen`, `Dependents`, `Referred a Friend`, `Total Revenue` | Derivações exatas de outras colunas (verificadas a 100%) |
+| Excluir `Gender` | Atributo protegido sem poder preditivo (Cramér's V = 0,006); ver [Equidade](#equidade-e-uso-responsável-de-ia) |
+| Seguir o IBCS nos gráficos e tabelas | Notação comum: o mesmo aspeto quer dizer sempre o mesmo; ver [Notação dos gráficos](#notação-dos-gráficos-ibcs) |
 | Comparar só quatro modelos, com grelhas de tuning pequenas | Cobrem as famílias principais (linear, árvore, bagging, boosting); em versões anteriores, ensembles mais complexos não ganharam ao Gradient Boosting |
 | Usar um só modelo e a P(churn) só nos clientes com tenure > 3 | Nos clientes estabelecidos, um modelo treinado só com eles deu o mesmo AUC e o mesmo Brier |
 | Não usar PCA | As árvores não precisam e a interpretabilidade conta na retenção |
@@ -380,10 +406,23 @@ Os intervalos são plausíveis, não os mínimos e máximos observados (idades o
 
 ---
 
-## Identidade visual
+## Notação dos gráficos (IBCS)
 
-| Cor | HEX | Uso |
-|---|---|---|
+Os gráficos e tabelas seguem os *International Business Communication Standards* (IBCS 2.0 / ISO 24896). As regras estão em `src/telco_churn/style.py` e valem para todas as figuras.
+
+| Regra | Como aplicamos |
+|---|---|
+| Cor só com significado (SI 2.2, UN 4.1) | Dados a cinzento; *Churned* mais escuro que *Stayed*; azul só para destacar o que a mensagem refere; verde/vermelho só para desejável/indesejável |
+| Referências (UN 3.2) | Modelo final a cinzento-escuro, outros a cinzento, linhas de base a cinzento-claro, Churn Score IBM só com contorno |
+| Eixos honestos (CH 1.1) | Barras com eixo a começar em zero |
+| Sem ruído (SI 1.2, SI 3.1) | Fundo branco, sem grelha nem moldura; valores escritos nas barras em vez de eixo |
+| Números (UN 1.2) | Espaço fino nos milhares e vírgula decimal: `3 202`, `0,937`, `51,7%` |
+| Títulos (UN 2.2) | Canto superior esquerdo: quem / **o quê** e unidade / quando |
+| Estruturas na vertical (UN 3.4) | Categorias e modelos em barras horizontais |
+
+A app e os notebooks mantêm as cores da identidade do grupo (azul `#3777FF`, verde `#0EE071`, preto) na interface, mas não as usam para codificar dados.
+
+---|---|---|
 | Azul Digital | `#3777FF` | Destaque principal, *Stayed*, títulos |
 | Verde Néon | `#0EE071` | Acento, *Churned*, realces |
 | Preto Profundo | `#000000` | Fundo |

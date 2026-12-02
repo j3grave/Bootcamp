@@ -46,6 +46,7 @@ class Rule:
 def _pandera(schema: pa.DataFrameSchema) -> Callable[[pd.DataFrame], int]:
     """Transforma um esquema pandera numa função que conta as linhas que o violam."""
     def count(df: pd.DataFrame) -> int:
+        """Nº de linhas que falham o contrato (0 se passar; a tabela inteira se a falha não tiver linha)."""
         try:
             schema.validate(df, lazy=True)
             return 0

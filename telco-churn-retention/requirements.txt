@@ -1,0 +1,3 @@
+# Dependências do projeto. As versões exatas, usadas para gerar os resultados, estão no lock.
+# Instalação recomendada (cria o .venv e regista o kernel): python scripts/setup_env.py
+-r requirements-lock.txt

@@ -23,6 +23,10 @@ REDUNDANT_COLS = [
     "Referred a Friend", "Total Revenue", "Zip Code", "City",
 ]
 
+# Atributo protegido sem poder preditivo (Cramér's V = 0,006): sai do modelo para não decidir
+# contactos ou descontos pelo género. Age e Married ficam, auditados em modelling.fairness_table.
+PROTECTED_COLS = ["Gender"]
+
 ADD_ONS = ["Online Security", "Online Backup", "Device Protection Plan", "Premium Tech Support",
            "Streaming TV", "Streaming Movies", "Streaming Music", "Unlimited Data"]
 
@@ -67,6 +71,7 @@ def feature_roles(df: pd.DataFrame) -> tuple[list[str], list[str], pd.DataFrame]
         "derivada de modelo (benchmark)": MODEL_DERIVED_COLS,
         "suspeita de leakage": SUSPECT_COLS,
         "redundante": REDUNDANT_COLS,
+        "atributo protegido": PROTECTED_COLS,
     }
     exclude = {c for cols in excluded.values() for c in cols} | {TARGET}
     num = [c for c in df.select_dtypes(include="number").columns if c not in exclude]

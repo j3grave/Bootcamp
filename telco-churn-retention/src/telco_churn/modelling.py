@@ -301,6 +301,36 @@ def calibration_table(y, p) -> pd.DataFrame:
     return t
 
 
+def age_band(age) -> pd.Series:
+    """Faixa etária usada na auditoria de equidade: < 30, 30–64 e 65+ anos."""
+    return pd.cut(pd.Series(age), bins=[0, 30, 65, np.inf], right=False,
+                  labels=["< 30", "30–64", "65+"]).astype(str)
+
+
+def fairness_table(y, p, groups: pd.DataFrame, cut: float) -> pd.DataFrame:
+    """Métricas do modelo por grupo de cada atributo sensível (uma linha por atributo e grupo).
+
+    clientes, churn real, P média, AUC, % sinalizados (dentro da capacidade) e recall nesse
+    corte. Diferenças grandes de AUC ou de recall entre grupos indicam tratamento desigual;
+    diferenças de % sinalizados acompanham, em princípio, as do churn real.
+    """
+    y, p = np.asarray(y), np.asarray(p, dtype=float)
+    flagged = in_top_capacity(p, cut)
+    rows = []
+    for attr in groups.columns:
+        for g in sorted(groups[attr].unique()):
+            m = (groups[attr] == g).to_numpy()
+            churners = m & (y == 1)
+            rows.append({
+                "atributo": attr, "grupo": g, "clientes": int(m.sum()),
+                "churn_real": y[m].mean(), "p_media": p[m].mean(),
+                "auc": metrics.roc_auc_score(y[m], p[m]) if len(set(y[m])) == 2 else np.nan,
+                "pct_sinalizados": flagged[m].mean(),
+                "recall_capacidade": flagged[churners].mean() if churners.any() else np.nan,
+            })
+    return pd.DataFrame(rows).set_index(["atributo", "grupo"])
+
+
 # --- Treino final e holdout -----------------------------------------------------------
 def fit_predict(models: dict, X_train: pd.DataFrame, y_train, X_test: pd.DataFrame) -> dict:
     """Treina cada modelo no treino completo e devolve P(churn) no teste, por modelo."""

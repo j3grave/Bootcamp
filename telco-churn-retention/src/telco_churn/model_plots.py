@@ -1,24 +1,21 @@
 """Gráficos da modelação (notebook 02). Guardam a figura em outputs/figures/ via save_fig.
 
-Cores: azul = modelos, verde = modelo final, cinzento = linhas de base,
-preto = benchmark IBM e linhas de referência.
+Notação IBCS (style.py): modelo final a cinzento-escuro, outros modelos a cinzento, linhas de base
+a cinzento-claro, benchmark IBM com contorno (referência externa, sem preenchimento).
+Verde/vermelho só para o que é desejável/indesejável (ex.: sobreajuste).
 """
 import math
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
-from matplotlib.colors import LinearSegmentedColormap
-from matplotlib.ticker import PercentFormatter
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve
 
 from .modelling import BASELINE, BENCHMARK, METRICS, RULE_BASELINE, threshold_table
-from .style import BG, BLUE, GREEN, GREY, GRID, INK, save_fig
+from .style import (BAD, BG, CMAP_SEQUENTIAL, DARK, GREY, HIGHLIGHT, INK, LIGHT, fmt_num,
+                    fmt_pct, hide_value_axis, ibcs_title, pt_axis, save_fig)
 
-LIGHT_BLUE = "#AFC8FF"
-DARK_BLUE = "#0B2E80"
-CMAP_BLUE = LinearSegmentedColormap.from_list("bg_blue", [BG, BLUE])
 LOWER_IS_BETTER = [m for m, (_, higher) in METRICS.items() if not higher]
 THRESHOLD_GRID = np.linspace(0.05, 0.95, 91)   # limiares do gráfico de métricas por limiar
 
@@ -32,22 +29,12 @@ METRIC_TITLES = {
 def _color(model: str, best: str | None = None) -> str:
     """Cor de um modelo nos gráficos de barras."""
     if model in (BASELINE, RULE_BASELINE):
-        return GREY
+        return LIGHT
     if model == BENCHMARK:
-        return INK
+        return BG
     if model == best:
-        return GREEN
-    return BLUE
-
-
-def _label_bars(ax, vals, xmax: float) -> None:
-    """Escreve o valor de cada barra: dentro (a branco) se couber, senão à direita."""
-    for i, v in enumerate(vals):
-        if v > 0.3 * xmax:   # dentro da barra, para não colidir com o losango do treino
-            ax.text(v - xmax * 0.015, i, f"{v:.3f}", va="center", ha="right",
-                    color="#FFFFFF", fontsize=7, fontweight="bold")
-        else:
-            ax.text(v + xmax * 0.015, i, f"{v:.3f}", va="center", color=INK, fontsize=7)
+        return DARK
+    return GREY
 
 
 def _annotate_cells(ax, text, dark, fontsize: int = 8) -> None:
@@ -59,21 +46,30 @@ def _annotate_cells(ax, text, dark, fontsize: int = 8) -> None:
 
 
 # --- Comparação geral --------------------------------------------------------------------
+WHO = "Telco, clientes Churned e Stayed"
+
+
+def _bars(ax, names, vals, best=None, err=None):
+    """Barras horizontais com a notação dos modelos; o benchmark IBM só com contorno."""
+    ax.barh(names, vals, xerr=err, color=[_color(i, best) for i in names], height=0.6,
+            edgecolor=[INK if i == BENCHMARK else "none" for i in names], linewidth=1,
+            error_kw={"ecolor": INK, "elinewidth": 0.8, "capsize": 2})
+
+
 def plot_cv_comparison(cv: pd.DataFrame, name: str = "21_cv_modelos",
-                       title: str = "AUC em validação cruzada (5-fold, treino)", show: bool = True):
-    """AUC médio ± desvio-padrão por modelo, com as referências (regra de negócio a cinzento,
-    Churn Score IBM a preto, avaliado nos mesmos folds)."""
-    cv = cv.drop(index=BASELINE, errors="ignore").sort_values("auc")
-    colors = [_color(i) for i in cv.index]
-    fig, ax = plt.subplots(figsize=(7.5, 0.42 * len(cv) + 1.2))
-    ax.barh(cv.index, cv["auc"], xerr=cv.get("auc_std"), color=colors, height=0.6,
-            error_kw={"ecolor": INK, "elinewidth": 1, "capsize": 3})
+                       title: str = "validação cruzada 5-fold, treino", show: bool = True,
+                       best: str | None = None):
+    """AUC médio ± desvio-padrão por modelo e referências, com eixo a começar em zero (CH 1.1)."""
+    cv = cv.drop(index=BASELINE, errors="ignore").sort_values("auc", ascending=False)
+    fig, ax = plt.subplots(figsize=(7.5, 0.42 * len(cv) + 1.3))
+    _bars(ax, list(cv.index), cv["auc"], best=best, err=cv.get("auc_std"))
+    ax.invert_yaxis()
     errs = cv["auc_std"] if "auc_std" in cv else pd.Series(0, index=cv.index)
     for i, (v, e) in enumerate(zip(cv["auc"], errs)):
-        ax.text(v + e, i, f"  {v:.3f}", va="center", color=INK, fontsize=8)
-    ax.set_xlim(cv["auc"].min() - 0.03, 1.0)
-    ax.set_title(title)
-    ax.set_xlabel("ROC AUC")
+        ax.text(v + e, i, f"  {fmt_num(v, 3)}", va="center", fontsize=8)
+    ax.set_xlim(0, 1.12)
+    hide_value_axis(ax)
+    ibcs_title(ax, "ROC AUC", "", who=WHO, when=title)
     save_fig(fig, name, show)
 
 
@@ -82,7 +78,7 @@ def plot_metrics_panel(view: pd.DataFrame, std: pd.DataFrame | None = None,
                        name: str = "22_painel_metricas_cv",
                        title: str = "Nove métricas por modelo — validação cruzada (5-fold)",
                        show: bool = True):
-    """Um painel por métrica e uma barra por modelo.
+    """Um painel por métrica e uma barra por modelo (small multiples, CO 5.1).
 
     view:  valores (modelos x métricas), ex.: médias em CV ou holdout.
     std:   desvio-padrão entre folds, opcional.
@@ -93,94 +89,101 @@ def plot_metrics_panel(view: pd.DataFrame, std: pd.DataFrame | None = None,
     for ax, m in zip(axes.ravel(), METRICS):
         vals = view.loc[order, m].astype(float)
         err = std.loc[order, m].astype(float) if std is not None else None
-        ax.barh(order, vals, xerr=err, color=[_color(i, best) for i in order], height=0.62,
-                error_kw={"ecolor": INK, "elinewidth": 0.8, "capsize": 2})
+        _bars(ax, order, vals, best=best, err=err)
         if train is not None:
-            ax.scatter(train.loc[order, m].astype(float), order, marker="D", s=18,
+            ax.scatter(train.loc[order, m].astype(float), order, marker="D", s=16,
                        facecolor=BG, edgecolor=INK, linewidth=1, zorder=3)
-        xmax = 1.12
+        xmax = 1.15
         if m in LOWER_IS_BETTER:   # métricas sem teto natural: escala pelo maior valor
-            xmax = 1.28 * max(vals.max(), train[m].max() if train is not None else 0)
-        _label_bars(ax, vals, xmax)
+            xmax = 1.3 * max(vals.max(), train[m].max() if train is not None else 0)
+        anchor = vals + (err.fillna(0) if err is not None else 0)
+        if train is not None:   # rótulo à direita do losango, se este estiver mais longe
+            anchor = np.maximum(anchor, train.loc[order, m].astype(float))
+        for i, (v, a) in enumerate(zip(vals, anchor)):
+            ax.text(a + xmax * 0.02, i, fmt_num(v, 3), va="center", fontsize=7)
         ax.set_xlim(0, xmax)
+        hide_value_axis(ax)
         better = "menor" if m in LOWER_IS_BETTER else "maior"
-        ax.set_title(f"{METRIC_TITLES[m]}  ·  {better} é melhor", fontsize=9)
+        ax.set_title(f"{METRIC_TITLES[m]} ({better} é melhor)", fontweight="bold")
         ax.tick_params(axis="y", labelsize=8)
-        ax.grid(axis="y", visible=False)
     axes[0, 0].invert_yaxis()
     note = ("barra = média em CV (± desvio-padrão)  ·  losango = treino" if train is not None
             else "")
-    fig.suptitle(title + (f"\n{note}" if note else ""), color=INK, fontweight="bold", y=1.0)
+    fig.suptitle(f"{WHO}\n{title}" + (f"\n{note}" if note else ""), x=0.01, ha="left",
+                 fontsize=10, y=1.02)
     save_fig(fig, name, show)
 
 
 def plot_overfitting(table: pd.DataFrame, metric: str = "auc", name: str = "23_sobreajuste",
                      show: bool = True):
-    """Valor no treino vs em CV para cada modelo. Quanto maior a distância, mais sobreajuste."""
+    """Valor no treino vs em CV por modelo; diferença > 0,03 a vermelho (indesejável)."""
     t = table.sort_values(metric, ascending=True)
     fig, ax = plt.subplots(figsize=(8, 0.42 * len(t) + 1.4))
     y = np.arange(len(t))
-    ax.hlines(y, t[metric], t[f"{metric}_train"], color=GRID, linewidth=3, zorder=1)
-    ax.scatter(t[f"{metric}_train"], y, s=55, facecolor=BG, edgecolor=BLUE, linewidth=1.5,
-               label="treino", zorder=2)
-    ax.scatter(t[metric], y, s=55, color=BLUE, label="validação cruzada", zorder=3)
+    ax.hlines(y, t[metric], t[f"{metric}_train"], color=LIGHT, linewidth=3, zorder=1)
+    ax.scatter(t[f"{metric}_train"], y, s=50, facecolor=BG, edgecolor=DARK, linewidth=1.5,
+               zorder=2)
+    ax.scatter(t[metric], y, s=50, color=DARK, zorder=3)
     for i, (cv, tr) in enumerate(zip(t[metric], t[f"{metric}_train"])):
-        ax.text(min(cv, tr) - 0.005, i, f"{cv:.3f} ", ha="right", va="center", fontsize=7,
-                color=INK)
-        ax.text(max(cv, tr) + 0.005, i, f"Δ {tr - cv:+.3f}", ha="left", va="center",
-                fontsize=7, color=GREEN if tr - cv > 0.03 else GREY)
+        sign = "+" if tr >= cv else ""
+        ax.text(min(cv, tr) - 0.01, i, fmt_num(cv, 3), ha="right", va="center", fontsize=7)
+        ax.text(max(cv, tr) + 0.01, i, f"Δ {sign}{fmt_num(tr - cv, 3)}", ha="left",
+                va="center", fontsize=7, color=BAD if tr - cv > 0.03 else INK)
     ax.set_yticks(y, t.index, fontsize=8)
-    ax.set_xlim(max(0.45, t[metric].min() - 0.08), 1.06)
+    # Pontos (posição, não comprimento): a janela pode não começar em zero, com o eixo visível
+    lo = min(t[metric].min(), t[f"{metric}_train"].min())
+    ax.set_xlim(max(0.0, lo - 0.06), 1.04)
+    ax.set_xticks([v for v in ax.get_xticks() if v <= 1.0])
+    pt_axis(ax, "num", None, decimals=2)
     ax.set_xlabel(METRIC_TITLES[metric])
-    ax.set_title(f"Sobreajuste: {METRIC_TITLES[metric]} no treino vs em validação cruzada")
-    ax.legend(loc="lower left")
+    ibcs_title(ax, f"{METRIC_TITLES[metric]} no treino e em validação cruzada", who=WHO,
+               when="● CV   ○ treino   Δ = sobreajuste (vermelho se > 0,03)")
     save_fig(fig, name, show)
 
 
 # --- Curvas e matrizes -------------------------------------------------------------------
-def _curve_style(model: str, best: str | None, palette: dict) -> dict:
-    """Estilo de uma curva: modelo final a verde e grosso; benchmark IBM a preto e tracejado."""
+def _curve_style(model: str, best: str | None) -> dict:
+    """Modelo final grosso e escuro; benchmark IBM tracejado; restantes finos e cinzentos."""
     if model == best:
-        return dict(color=GREEN, linewidth=2.6, linestyle="-", zorder=3)
+        return dict(color=DARK, linewidth=2.4, linestyle="-", zorder=3)
     if "IBM" in model:
         return dict(color=INK, linewidth=1.2, linestyle="--", zorder=2)
-    return dict(color=palette[model], linewidth=1.2, linestyle="-", zorder=2)
+    return dict(color=LIGHT, linewidth=1.0, linestyle="-", zorder=1)
 
 
 def plot_roc_pr(y, probas: dict, best: str | None = None, name: str = "23b_roc_pr_cv",
-                title: str = "Curvas ROC e Precision-Recall — previsões out-of-fold",
-                show: bool = True):
-    """ROC e PR de todos os modelos. Modelo final a verde e mais grosso; benchmark a preto."""
+                title: str = "previsões out-of-fold", show: bool = True):
+    """ROC e PR de todos os modelos. Modelo final escuro e grosso; benchmark tracejado."""
     y = np.asarray(y)
-    fig, axes = plt.subplots(1, 2, figsize=(13, 5))
-    others = [m for m in probas if m not in (BASELINE, best) and "IBM" not in m]
-    shades = LinearSegmentedColormap.from_list("ramp", [DARK_BLUE, BLUE, LIGHT_BLUE, "#7FD9A8"])
-    palette = {m: shades(i / max(len(others) - 1, 1)) for i, m in enumerate(others)}
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.8))
     for model, p in probas.items():
         if model == BASELINE:
             continue
         p = np.asarray(p, dtype=float)
-        kw = _curve_style(model, best, palette)
+        kw = _curve_style(model, best)
         fpr, tpr, _ = roc_curve(y, p)
         prec, rec, _ = precision_recall_curve(y, p)
-        axes[0].plot(fpr, tpr, label=f"{model} ({roc_auc_score(y, p):.3f})", **kw)
+        axes[0].plot(fpr, tpr, label=f"{model} ({fmt_num(roc_auc_score(y, p), 3)})", **kw)
         axes[1].plot(rec, prec, **kw)
     axes[0].plot([0, 1], [0, 1], color=GREY, linestyle=":", linewidth=1)
     axes[1].axhline(y.mean(), color=GREY, linestyle=":", linewidth=1)
-    axes[1].text(0.01, y.mean() + 0.01, f"taxa de churn {y.mean():.1%}", color=GREY, fontsize=7)
-    axes[0].set(title="ROC", xlabel="Falsos positivos (fiéis sinalizados)",
-                ylabel="Verdadeiros positivos (churners apanhados)")
-    axes[1].set(title="Precision-Recall", xlabel="Recall (churners apanhados)",
-                ylabel="Precision (sinalizados que saíram)", ylim=(0, 1.02))
+    axes[1].text(0.01, y.mean() + 0.01, f"taxa de churn {fmt_pct(y.mean())}", color=GREY,
+                 fontsize=7)
+    axes[0].set(xlabel="Falsos positivos (fiéis sinalizados)",
+                ylabel="Verdadeiros positivos (churners apanhados)", xlim=(0, 1), ylim=(0, 1.02))
+    axes[1].set(xlabel="Recall (churners apanhados)", ylabel="Precision (sinalizados que saíram)",
+                xlim=(0, 1), ylim=(0, 1.02))
+    for ax in axes:
+        pt_axis(ax, "pct", "pct")
     axes[0].legend(loc="lower right", fontsize=7, title="ROC AUC", title_fontsize=7)
-    fig.suptitle(title, color=INK, fontweight="bold")
+    ibcs_title(axes[0], "Curva ROC", who=WHO, when=title)
+    ibcs_title(axes[1], "Curva Precision-Recall", who="", when=title)
     save_fig(fig, name, show)
 
 
 def plot_confusion_matrices(y, probas: dict, threshold: float = 0.5, ncols: int = 3,
                             name: str = "23c_matrizes_confusao_cv",
-                            title: str = "Matrizes de confusão — previsões out-of-fold",
-                            show: bool = True):
+                            title: str = "previsões out-of-fold", show: bool = True):
     """Uma matriz por modelo: nº de clientes e % da linha (classe real)."""
     models = [m for m in probas if m != BASELINE]
     nrows = math.ceil(len(models) / ncols)
@@ -190,112 +193,130 @@ def plot_confusion_matrices(y, probas: dict, threshold: float = 0.5, ncols: int 
     for ax, model in zip(axes, models):
         cm = confusion_matrix(y, np.asarray(probas[model]) >= threshold)
         share = cm / cm.sum(axis=1, keepdims=True)
-        ax.imshow(share, cmap=CMAP_BLUE, vmin=0, vmax=1)
-        text = [[f"{cm[r, c]:,}\n{share[r, c]:.0%}" for c in range(2)] for r in range(2)]
+        ax.imshow(share, cmap=CMAP_SEQUENTIAL, vmin=0, vmax=1)
+        text = [[f"{fmt_num(cm[r, c])}\n{fmt_pct(share[r, c], 0)}" for c in range(2)]
+                for r in range(2)]
         _annotate_cells(ax, text, share > 0.6, fontsize=9)
         ax.set_xticks([0, 1], labels, fontsize=8)
         ax.set_yticks([0, 1], labels, fontsize=8)
         ax.set_xlabel("previsto", fontsize=8)
         ax.set_ylabel("real", fontsize=8)
-        ax.set_title(model, fontsize=9)
-        ax.grid(False)
+        ax.set_title(model, fontweight="bold")
+        for side in ax.spines.values():
+            side.set_visible(False)
     for ax in axes[len(models):]:
         ax.set_visible(False)
-    fig.suptitle(f"{title}, limiar {threshold:.2f}  (canto inferior esquerdo = churners não detetados)",
-                 color=INK, fontweight="bold", y=1.0)
+    fig.suptitle(f"{WHO}\nMatrizes de confusão em nº e % da classe real, limiar "
+                 f"{fmt_num(threshold, 2)}\n{title} (canto inferior esquerdo = churners não "
+                 "detetados)", x=0.01, ha="left", fontsize=10, y=1.04)
     save_fig(fig, name, show)
 
 
 def plot_threshold(y, p, model: str, marker: float | None = None,
                    name: str = "23d_limiar_modelo_final", show: bool = True):
-    """Precision, recall, F1 e % de clientes sinalizados em função do limiar de decisão."""
+    """Precision, recall, F1 e % de clientes sinalizados em função do limiar de decisão.
+
+    Legendas no fim de cada linha (UN 2.3), sem caixa de legenda.
+    """
     grid = THRESHOLD_GRID
     t = threshold_table(y, p, grid)
     fig, ax = plt.subplots(figsize=(8, 4.2))
-    ax.plot(grid, t["precision"], color=BLUE, linewidth=2, label="precision")
-    ax.plot(grid, t["recall"], color=GREEN, linewidth=2, label="recall")
-    ax.plot(grid, t["f1"], color=INK, linewidth=2, label="F1")
-    ax.plot(grid, t["pct_sinalizados"], color=GREY, linewidth=1.5, linestyle=":",
-            label="% clientes sinalizados")
+    lines = [("precision", DARK, "-"), ("recall", GREY, "-"), ("f1", DARK, "--"),
+             ("pct_sinalizados", LIGHT, "-")]
+    labels = {"precision": "Precision", "recall": "Recall", "f1": "F1",
+              "pct_sinalizados": "% sinalizados"}
+    for col, color, style in lines:
+        ax.plot(grid, t[col], color=color, linewidth=1.8, linestyle=style)
+        ax.text(grid[-1] + 0.01, t[col].iloc[-1], labels[col], va="center", fontsize=8)
     if marker is not None:
-        ax.axvline(marker, color=INK, linestyle="--", linewidth=1)
-        ax.text(marker, 1.01, f" limiar {marker:.2f}", color=INK, fontsize=8)
-    ax.set(xlim=(0, 1), ylim=(0, 1.05), xlabel="Limiar de decisão",
-           title=f"{model}: métricas por limiar (out-of-fold)")
-    ax.yaxis.set_major_formatter(PercentFormatter(1.0))
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16), ncol=4, frameon=False)
+        ax.axvline(marker, color=HIGHLIGHT, linestyle="--", linewidth=1)
+        ax.text(marker, 1.03, f" limiar {fmt_num(marker, 2)}", color=HIGHLIGHT, fontsize=8)
+    ax.set(xlim=(0, 1.12), ylim=(0, 1.08), xlabel="Limiar de decisão")
+    pt_axis(ax, "num", "pct", decimals=1)
+    ibcs_title(ax, "Métricas por limiar de decisão", "%", who=f"{WHO}, {model}",
+               when="previsões out-of-fold")
     save_fig(fig, name, show)
 
 
 # --- Holdout e priorização -----------------------------------------------------------------
 def plot_roc_calibration(y: pd.Series, probas: dict, show: bool = True):
-    """Curvas ROC (esq.) e de calibração (dir.) no holdout."""
-    palette = [GREEN, INK, BLUE, GREY, LIGHT_BLUE, "#7FF0B5"]
+    """Curvas ROC (esq.) e de calibração (dir.) no holdout. O 1.º modelo é o final."""
+    styles = [dict(color=DARK, linewidth=2.2, linestyle="-"),
+              dict(color=INK, linewidth=1.2, linestyle="--"),
+              dict(color=GREY, linewidth=1.2, linestyle="-"),
+              dict(color=LIGHT, linewidth=1.2, linestyle="-")]
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.2))
-    for (name, p), c in zip(probas.items(), palette):
+    for (name, p), kw in zip(probas.items(), styles):
         fpr, tpr, _ = roc_curve(y, p)
-        style = "--" if "IBM" in name else "-"
-        axes[0].plot(fpr, tpr, color=c, linewidth=1.6, linestyle=style,
-                     label=f"{name} ({roc_auc_score(y, p):.3f})")
+        axes[0].plot(fpr, tpr, label=f"{name} ({fmt_num(roc_auc_score(y, p), 3)})", **kw)
         frac, mean = calibration_curve(y, p, n_bins=10, strategy="quantile")
-        axes[1].plot(mean, frac, marker="o", markersize=3, color=c, linewidth=1.4,
-                     linestyle=style, label=name)
+        axes[1].plot(mean, frac, marker="o", markersize=3, label=name, **kw)
     for ax in axes:
         ax.plot([0, 1], [0, 1], color=GREY, linestyle=":", linewidth=1)
         ax.legend(loc="lower right", fontsize=7)
-    axes[0].set(title="Curva ROC — holdout", xlabel="Falsos positivos", ylabel="Verdadeiros positivos")
-    axes[1].set(title="Calibração — holdout", xlabel="P(churn) prevista",
-                ylabel="Taxa de churn observada")
+        ax.set(xlim=(0, 1), ylim=(0, 1.02))
+        pt_axis(ax, "pct", "pct")
+    axes[0].set(xlabel="Falsos positivos", ylabel="Verdadeiros positivos")
+    axes[1].set(xlabel="P(churn) prevista", ylabel="Taxa de churn observada")
+    ibcs_title(axes[0], "Curva ROC", who=WHO, when="Holdout (20%)")
+    ibcs_title(axes[1], "Calibração", who="", when="Holdout (20%)")
     save_fig(fig, "24_roc_calibracao", show)
 
 
 def plot_capture_curve(curve: pd.DataFrame, show: bool = True):
     """% do CLTV perdido (clientes que saíram) captado vs % de clientes contactados."""
     x = curve["% clientes contactados"]
-    palette = [GREEN, BLUE, INK, GREY]
-    fig, ax = plt.subplots(figsize=(7, 4.2))
-    for col, c in zip(curve.columns.drop("% clientes contactados"), palette):
-        ax.plot(x, curve[col], color=c, linewidth=1.8, label=col)
+    styles = [dict(color=DARK, linewidth=2.2), dict(color=GREY, linewidth=1.4),
+              dict(color=INK, linewidth=1.2, linestyle="--"),
+              dict(color=LIGHT, linewidth=1.2, linestyle="--")]
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    for col, kw in zip(curve.columns.drop("% clientes contactados"), styles):
+        ax.plot(x, curve[col], label=col, **kw)
     ax.plot([0, 1], [0, 1], color=GREY, linestyle=":", linewidth=1, label="Aleatório")
-    for ax_fmt in (ax.xaxis, ax.yaxis):
-        ax_fmt.set_major_formatter(PercentFormatter(1.0))
-    ax.set_title("Curva de captura de valor — holdout")
-    ax.set_xlabel("% de clientes contactados (por ordem de prioridade)")
-    ax.set_ylabel("% do CLTV dos churners captado")
+    ax.axvline(0.2, color=HIGHLIGHT, linewidth=0.8, linestyle="--")
+    ax.text(0.205, 0.03, "capacidade 20%", color=HIGHLIGHT, fontsize=7)
+    ax.set(xlim=(0, 1), ylim=(0, 1.02), xlabel="Clientes contactados por ordem de prioridade",
+           ylabel="CLTV dos churners captado")
+    pt_axis(ax, "pct", "pct")
     ax.legend(loc="lower right", fontsize=7)
+    ibcs_title(ax, "Captura de valor", "% do CLTV perdido", who="Telco, clientes estabelecidos",
+               when="Holdout (20%)")
     save_fig(fig, "25_captura_valor", show)
 
 
 def plot_priority_map(prio: pd.DataFrame, top_n: int, name: str = "26_mapa_prioridade",
                       show: bool = True):
-    """P(churn) vs CLTV; os top-N por perda esperada a verde."""
+    """P(churn) vs CLTV; os top-N por perda esperada em destaque."""
     top = prio["rank"] <= top_n
     fig, ax = plt.subplots(figsize=(7, 4.4))
-    ax.scatter(prio.loc[~top, "p_churn"], prio.loc[~top, "CLTV"], s=6, color=BLUE, alpha=0.45,
+    ax.scatter(prio.loc[~top, "p_churn"], prio.loc[~top, "CLTV"], s=6, color=LIGHT,
                label="Restantes")
-    ax.scatter(prio.loc[top, "p_churn"], prio.loc[top, "CLTV"], s=10, color=GREEN, alpha=0.9,
-               label=f"Top {top_n} — P(churn) × CLTV")
-    ax.xaxis.set_major_formatter(PercentFormatter(1.0))
-    ax.set_title("Mapa de prioridade: risco × valor")
-    ax.set_xlabel("P(churn)")
-    ax.set_ylabel("CLTV")
+    ax.scatter(prio.loc[top, "p_churn"], prio.loc[top, "CLTV"], s=10, color=HIGHLIGHT,
+               label=f"Top {top_n} por P(churn) × CLTV")
+    ax.set(xlim=(0, 1), ylim=(0, None), xlabel="P(churn)", ylabel="CLTV")
+    pt_axis(ax, "pct", "num")
     ax.legend(loc="upper left")
+    ibcs_title(ax, "Risco e valor por cliente", "P(churn) e CLTV",
+               who="Telco, clientes estabelecidos", when="Holdout (20%)")
     save_fig(fig, name, show)
 
 
 def plot_net_value(curves: dict, name: str = "30_valor_liquido", show: bool = True):
     """Valor líquido observado vs nº de clientes contactados, uma linha por cenário.
 
-    curves: {nome do cenário: DataFrame de retention.net_value_curve}.
+    curves: {nome do cenário: DataFrame de retention.net_value_curve}. O cenário "Base" a escuro.
     """
-    palette = [GREY, BLUE, GREEN]
-    fig, ax = plt.subplots(figsize=(7, 4.2))
-    for (scenario, curve), color in zip(curves.items(), palette):
-        ax.plot(curve["clientes_contactados"], curve["valor_liquido"], color=color, linewidth=1.8,
-                label=scenario)
+    fig, ax = plt.subplots(figsize=(7.5, 4.2))
+    for scenario, curve in curves.items():
+        base = scenario == "Base"
+        ax.plot(curve["clientes_contactados"], curve["valor_liquido"],
+                color=DARK if base else GREY, linewidth=2.2 if base else 1.2,
+                linestyle="-" if base else "--")
+        ax.text(curve["clientes_contactados"].iloc[-1], curve["valor_liquido"].iloc[-1],
+                f" {scenario}", va="center", fontsize=8)
     ax.axhline(0, color=INK, linewidth=0.8)
-    ax.set_title("Valor líquido da campanha por cenário — clientes estabelecidos (holdout)")
-    ax.set_xlabel("Clientes contactados (por ordem de P × CLTV)")
-    ax.set_ylabel("Valor salvo − custo (unidade do CLTV)")
-    ax.legend(loc="lower left")
+    ax.set(xlabel="Clientes contactados por ordem de P(churn) × CLTV")
+    pt_axis(ax, "num", "num")
+    ibcs_title(ax, "Valor líquido da campanha", "valor salvo − custo, na unidade do CLTV",
+               who="Telco, clientes estabelecidos", when="Holdout (20%), por cenário")
     save_fig(fig, name, show)

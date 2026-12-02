@@ -24,9 +24,9 @@ O repositório tem um modelo, `final_model.joblib`, usado pela app Gradio do pro
 
 ## Features
 
-32 variáveis originais (perfil, contrato e faturação, serviços, localização) e 4 derivadas: nº de serviços adicionais, média histórica da fatura, diferença entre a fatura atual e essa média, e se houve reembolso.
+31 variáveis originais (perfil, contrato e faturação, serviços, localização) e 4 derivadas: nº de serviços adicionais, média histórica da fatura, diferença entre a fatura atual e essa média, e se houve reembolso.
 
-Ficam de fora as colunas que codificam o resultado (Customer Status, Churn Label/Value/Category/Reason), as saídas de outros modelos (Churn Score, CLTV), o Satisfaction Score (com ele o AUC sobe para 0,996, sinal de leakage) e as colunas redundantes ou de alta cardinalidade (City, Zip Code, etc.).
+Ficam de fora as colunas que codificam o resultado (Customer Status, Churn Label/Value/Category/Reason), as saídas de outros modelos (Churn Score, CLTV), o Satisfaction Score (com ele o AUC sobe para 0,996, sinal de leakage) e as colunas redundantes ou de alta cardinalidade (City, Zip Code, etc.). O `Gender` também fica de fora: é um atributo protegido sem poder preditivo.
 
 ## Seleção
 
@@ -58,6 +58,7 @@ Requer `scikit-learn==1.9.1`, a versão com que o artefacto foi gravado.
 - **Desconto.** O modelo prevê risco, não o efeito de uma ação. A eficácia do desconto na app é um pressuposto a medir com grupo de controlo.
 - **Dados sintéticos e sem datas.** Os padrões podem não se transferir para dados reais e não há validação temporal.
 - **Importância das variáveis** mostra associação, não causa.
+- **Equidade.** `Age` e `Married` entram no modelo. No holdout, o AUC fica entre 0,92 e 0,95 em todos os grupos de idade, estado civil e género, e a P(churn) média acompanha o churn real de cada grupo. Os clientes com 65+ anos são mais sinalizados porque saem mais. Detalhe no README, secção "Equidade e uso responsável de IA".
 
 ## Publicação
 
