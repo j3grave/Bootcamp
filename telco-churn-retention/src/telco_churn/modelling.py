@@ -38,9 +38,14 @@ BASE_MODELS = {
     "Random Forest": (
         "trees", RandomForestClassifier(n_estimators=300, random_state=RANDOM_STATE, n_jobs=-1),
         {"clf__min_samples_leaf": [1, 5], "clf__max_features": ["sqrt", 0.3]}),
+    # Early stopping (15% do treino de cada fold como validação interna) em vez de 500 iterações
+    # fixas, folhas maiores e regularização L2: o mesmo AUC com menos sobreajuste.
     "Gradient Boosting": (
-        "trees", HistGradientBoostingClassifier(max_iter=500, random_state=RANDOM_STATE),
-        {"clf__learning_rate": [0.03, 0.1], "clf__max_leaf_nodes": [7, 15]}),
+        "trees", HistGradientBoostingClassifier(
+            max_iter=1000, early_stopping=True, validation_fraction=0.15, n_iter_no_change=30,
+            random_state=RANDOM_STATE),
+        {"clf__learning_rate": [0.02, 0.05], "clf__max_leaf_nodes": [4, 7],
+         "clf__min_samples_leaf": [20, 60], "clf__l2_regularization": [0.0, 1.0]}),
 }
 BASELINE = "Baseline (taxa de churn)"
 RULE_BASELINE = "Regra de negócio (pontos)"
