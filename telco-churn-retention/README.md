@@ -321,7 +321,6 @@ O modelo decide quem recebe um contacto ou um desconto, por isso verificámos se
 
   O AUC fica entre 0,92 e 0,95 em todos os grupos e a P média acompanha o churn real (calibração por grupo). Os clientes com 65+ anos são mais sinalizados porque saem mais, não acima do seu churn real. O recall no corte da capacidade é mais alto nos 65+ (87%) do que nos 30–64 (70%): uma campanha pela lista apanha proporcionalmente mais churners mais velhos.
 - **Supervisão humana.** O modelo ordena; a equipa de retenção decide o contacto e a oferta. As ações por segmento são hipóteses a testar com grupo de controlo.
-- **IA no desenvolvimento.** Usámos assistentes de IA (Claude) para rever código, documentação e gráficos. Todas as alterações foram revistas pela equipa, passam nos testes (`pytest`) e as decisões de modelação são nossas.
 
 ### Limitações
 
