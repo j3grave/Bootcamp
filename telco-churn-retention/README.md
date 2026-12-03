@@ -1,7 +1,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/NOVA%20IMS-EDSB%202026-000000?style=for-the-badge&labelColor=000000&color=3777FF" alt="EDSB 2026">
   <img src="https://img.shields.io/badge/Projeto%20D-Telco%20Churn-000000?style=for-the-badge&labelColor=000000&color=0EE071" alt="Projeto D">
-  <img src="https://img.shields.io/badge/Python-3.10%2B-000000?style=for-the-badge&logo=python&logoColor=0EE071&labelColor=000000&color=3777FF" alt="Python">
+  <img src="https://img.shields.io/badge/Python-3.13-000000?style=for-the-badge&logo=python&logoColor=0EE071&labelColor=000000&color=3777FF" alt="Python">
   <a href="https://huggingface.co/spaces/tvf007/EDSBG1TP2"><img src="https://img.shields.io/badge/App-Hugging%20Face-000000?style=for-the-badge&labelColor=000000&color=0EE071" alt="App no Hugging Face"></a>
 </p>
 
@@ -105,6 +105,7 @@ telco-churn-retention/
 ├── MODEL_CARD.md             # publicado com o modelo
 ├── outputs/                  # figuras, tabelas, artefactos (git-ignored)
 ├── reports/                  # enunciado, status reports, dicionário de fontes
+├── requirements.txt          # pacotes usados diretamente pelo código
 ├── requirements-lock.txt     # versões exatas usadas nos resultados
 └── pyproject.toml
 ```
@@ -190,7 +191,25 @@ python app/app.py        # http://127.0.0.1:7860, com o modelo de outputs/artifa
 
 **Gera:** `data/processed/` (`train.csv`, `test.csv`, `joined_para_scoring.csv`, `telco_merged_full.csv`), cerca de 40 gráficos em `outputs/figures/`, tabelas `01_*` a `06_*` e `outputs/artifacts/preprocessing_config.joblib`.
 
----
+### Variáveis: o que saiu, o que mudou e o que entrou
+
+Das 51 colunas da base unida, o modelo usa 36 (17 numéricas e 19 categóricas). A lista coluna a coluna está em `outputs/tables/02_papeis_variaveis.csv` (secção 7 do notebook 01).
+
+| Variáveis | Decisão | Porquê |
+|---|---|---|
+| `Customer Status`, `Churn Label`, `Churn Value`, `Churn Category`, `Churn Reason` | Retiradas | Leakage: codificam o resultado ou só existem depois do churn |
+| `Churn Score` | Retirada; benchmark | É a saída do modelo IBM que a empresa já usa |
+| `CLTV` | Retirada; usada na priorização | Entra em P(churn) × CLTV |
+| `Satisfaction Score` | Retirada | Scores 1–2 dão 100% de churn; com ela o AUC sobe para 0,996 |
+| `Under 30`, `Senior Citizen`, `Dependents`, `Referred a Friend`, `Total Revenue` | Retiradas | Derivações exatas de outras colunas (verificadas a 100%) |
+| `Country`, `State`, `Lat Long`, `City`, `Zip Code` | Retiradas | Constantes, duplicadas ou com demasiadas categorias |
+| `Count`, `Quarter`, `ID` (population), `Customer ID` | Retiradas | Campos de reporting ou identificadores; os três primeiros saem logo na leitura |
+| `n_add_on_services` | Criada | Nº de serviços adicionais subscritos |
+| `has_refund` | Criada | Cliente já teve reembolsos (`Total Refunds` > 0) |
+| `avg_hist_charge` | Criada | `Total Charges` / tenure: fatura média histórica |
+| `charge_delta` | Criada | `Monthly Charge` − `avg_hist_charge`: a fatura subiu ou desceu |
+| Numéricas | Transformadas no pipeline | Imputação pela mediana; escala só no pré-processador `linear` |
+| Categóricas | Transformadas no pipeline | One-hot; `None` em `Offer` e `Internet Type` mantém-se como categoria |
 
 ---
 
@@ -305,6 +324,7 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 - **Validação cruzada não aninhada.** O tuning e a comparação usam os mesmos folds, por isso o AUC em CV do vencedor é ligeiramente otimista. A confirmação final é no holdout, que não entrou no tuning.
 - **Uso do holdout.** Não serve para escolher modelos nem hiperparâmetros. É usado depois disso para as métricas finais, a variante com Satisfaction Score, a importância das variáveis, a curva de captura e o valor líquido dos cenários.
 - **Variáveis geográficas.** `Latitude`, `Longitude` e `Population` entram (AUC univariada 0,52–0,54). `City`, `Zip Code`, `Lat Long`, `Country` e `State` saem.
+- **CLTV.** É um valor previsto pela IBM (2.003 a 6.500), não a soma do que o cliente pagou e vai pagar: em 29% dos clientes o CLTV é menor do que a `Total Revenue` já faturada. Por isso não lhe descontamos o que já foi pago, e lemo-lo como um índice do valor futuro do cliente.
 - **Dados sintéticos e sem datas.** Os padrões podem não se transferir para dados reais e não há validação temporal.
 
 ### Outputs da fase 2
