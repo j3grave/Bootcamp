@@ -79,13 +79,59 @@ GROUPS = {g: [c for c in cols if c in FORM] for g, cols in GROUPS.items()}
 GROUPS["Outros"] = [c for c in COLUMNS if not any(c in g for g in GROUPS.values())]
 ORDER = [c for cols in GROUPS.values() for c in cols]
 
+MONEY = {"Monthly Charge", "Total Charges", "Total Refunds", "Total Extra Data Charges",
+         "Total Long Distance Charges", "Avg Monthly Long Distance Charges"}
+PT = {
+    "Gender": "Género", "Age": "Idade", "Married": "Casado(a)",
+    "Number of Dependents": "N.º de dependentes", "Number of Referrals": "N.º de recomendações",
+    "Tenure in Months": "Antiguidade (meses)", "Contract": "Contrato", "Offer": "Oferta",
+    "Payment Method": "Método de pagamento", "Paperless Billing": "Fatura eletrónica",
+    "Monthly Charge": "Mensalidade", "Total Charges": "Total faturado",
+    "Total Refunds": "Total de reembolsos", "Total Extra Data Charges": "Total de dados extra",
+    "Total Long Distance Charges": "Total de chamadas de longa distância",
+    "Phone Service": "Serviço telefónico", "Multiple Lines": "Várias linhas",
+    "Avg Monthly Long Distance Charges": "Média mensal de longa distância",
+    "Internet Service": "Serviço de internet", "Internet Type": "Tipo de internet",
+    "Avg Monthly GB Download": "Média mensal de GB descarregados",
+    "Online Security": "Segurança online", "Online Backup": "Backup online",
+    "Device Protection Plan": "Proteção do equipamento",
+    "Premium Tech Support": "Suporte técnico premium", "Streaming TV": "Streaming de TV",
+    "Streaming Movies": "Streaming de filmes", "Streaming Music": "Streaming de música",
+    "Unlimited Data": "Dados ilimitados", "Latitude": "Latitude", "Longitude": "Longitude",
+    "Population": "População da zona",
+    "Perfil": "Perfil", "Contrato e faturação": "Contrato e faturação", "Serviços": "Serviços",
+    "Localização": "Localização", "Outros": "Outros",
+}
+EN = {"Perfil": "Profile", "Contrato e faturação": "Contract and billing",
+      "Serviços": "Services", "Localização": "Location", "Outros": "Other"}
+# Caixas da decisão de desconto: (português, inglês)
+DECISION_LABELS = [("CLTV do cliente ($)", "Customer CLTV ($)"),
+                   ("Desconto mensal ($)", "Monthly discount ($)"),
+                   ("Duração do desconto (meses)", "Discount length (months)"),
+                   ("Eficácia assumida do desconto", "Assumed discount effectiveness")]
+
+
+def _label(col: str, lang: str = "pt") -> str:
+    """Nome da caixa no idioma escolhido, com ($) nas variáveis monetárias."""
+    name = PT.get(col, col) if lang == "pt" else EN.get(col, col)
+    return f"{name} ($)" if col in MONEY else name
+
+
+def relabel(lang_choice: str):
+    """Troca os nomes das caixas e dos grupos entre português e inglês."""
+    lang = "pt" if lang_choice == "Português" else "en"
+    i = 0 if lang == "pt" else 1
+    return ([gr.update(label=_label(c, lang)) for c in ORDER]
+            + [gr.update(label=pair[i]) for pair in DECISION_LABELS]
+            + [gr.update(label=_label(g, lang)) for g in GROUPS if GROUPS[g]])
+
 
 def _component(col: str):
     """Campo do formulário: lista de opções nas categóricas, número nas numéricas."""
     s = FORM[col]
     if "options" in s:
-        return gr.Dropdown(choices=s["options"], value=s["default"], label=col)
-    return gr.Number(value=round(s["default"], 2), label=col, minimum=0 if s["min"] >= 0 else None,
+        return gr.Dropdown(choices=s["options"], value=s["default"], label=_label(col))
+    return gr.Number(value=round(s["default"], 2), label=_label(col), minimum=0 if s["min"] >= 0 else None,
                      precision=0 if s["integer"] else 2)
 
 
@@ -98,9 +144,9 @@ def _customer(values) -> pd.DataFrame:
     return pd.DataFrame([row])[COLUMNS]
 
 
-def _eur(x: float) -> str:
-    """Valor em euros à portuguesa: espaço nos milhares, sem casas decimais (ex.: 4 500 €)."""
-    return f"{x:,.0f} €".replace(",", "\u00a0")
+def _usd(x: float) -> str:
+    """Valor em dólares, com espaço nos milhares (ex.: $4 500). Os dados são da Califórnia."""
+    return f"${x:,.0f}".replace(",", "\u00a0")
 
 
 def _pct(x: float, decimals: int = 1) -> str:
@@ -140,16 +186,17 @@ def assess(cltv, discount, months, effectiveness, *values):
 
     d = scoring.discount_decision(p, float(cltv), float(discount), float(months),
                                   float(effectiveness))
-    verdict = "✅ **Oferecer o desconto.**" if d["dar_desconto"] else "❌ **Não oferecer o desconto.**"
+    verdict = ('<div class="veredito sim">✅ Oferecer o desconto</div>' if d["dar_desconto"]
+               else '<div class="veredito nao">❌ Não oferecer o desconto</div>')
     if new_customer:
-        verdict += " _(indicativo: cliente novo — seguir a regra de onboarding)_"
+        verdict += "\n\n_(indicativo: cliente novo — seguir a regra de onboarding)_"
     decision = (
         f"{verdict}\n\n"
         f"- Ganho esperado = P(churn) × eficácia × CLTV = {_pct(p)} × {_pct(effectiveness, 0)} × "
-        f"{_eur(cltv)} = **{_eur(d['ganho_esperado'])}**\n"
-        f"- Custo = desconto × meses = {_eur(discount)} × {months:.0f} = **{_eur(d['custo'])}**\n"
+        f"{_usd(cltv)} = **{_usd(d['ganho_esperado'])}**\n"
+        f"- Custo = desconto × meses = {_usd(discount)} × {months:.0f} = **{_usd(d['custo'])}**\n"
         f"- Valor líquido esperado: **{'+' if d['valor_liquido'] >= 0 else '−'}"
-        f"{_eur(abs(d['valor_liquido']))}**\n\n"
+        f"{_usd(abs(d['valor_liquido']))}**\n\n"
         + ("Em média, o desconto recupera mais valor do que custa." if d["dar_desconto"] else
            "O risco ou o valor do cliente não chegam para pagar o desconto: "
            "procure uma ação mais barata ou reduza o desconto.")
@@ -175,6 +222,7 @@ def score_file(file):
     new.to_csv(new_path, index=False)
     shown_est = est.head(50).assign(p_churn=lambda t: t["p_churn"].astype(float).round(3),
                                     perda_esperada=lambda t: t["perda_esperada"].astype(float).round(0))
+    shown_est = shown_est.rename(columns={"CLTV": "CLTV ($)", "perda_esperada": "perda_esperada ($)"})
     shown_new = new.round({"p_churn_indicativo": 3})
     summary = (f"**{len(est)} clientes estabelecidos**, ordenados por P(churn) × CLTV · "
                f"{int(est['top_20_risco'].sum())} no top 20% de risco "
@@ -199,10 +247,31 @@ CSS = f"""
 h1, h2 {{ color: {BLUE}; }}
 .gradio-container {{ max-width: 1200px !important; }}
 .nota {{ border-left: 4px solid {GREEN}; padding-left: 12px; }}
+.veredito {{ font-size: 1.6em; font-weight: 700; padding: 14px 18px; border-radius: 10px;
+             margin-bottom: 8px; }}
+.veredito.sim {{ background: {GREEN}; color: {BLACK}; }}
+.veredito.nao {{ background: #2B2B2B; color: #FFFFFF; border-left: 8px solid #FF5C5C; }}
 """
 
+HEADER_ART = f"""
+<svg viewBox="0 0 220 160" role="img" aria-label="Antena de telecomunicações a emitir sinal"
+     style="width:100%;max-width:220px;display:block;margin-left:auto">
+  <rect width="220" height="160" rx="14" fill="{BLACK}"/>
+  <g fill="none" stroke="{GREEN}" stroke-width="5" stroke-linecap="round">
+    <path d="M86 52 a34 34 0 0 0 0 40"/><path d="M134 52 a34 34 0 0 1 0 40"/>
+    <path d="M70 38 a56 56 0 0 0 0 68"/><path d="M150 38 a56 56 0 0 1 0 68"/>
+  </g>
+  <g stroke="{BLUE}" stroke-width="6" stroke-linecap="round" fill="none">
+    <path d="M110 72 L84 146"/><path d="M110 72 L136 146"/>
+    <path d="M95 115 L125 115"/><path d="M89 132 L131 132"/><path d="M98 98 L122 98"/>
+  </g>
+  <circle cx="110" cy="72" r="9" fill="{GREEN}"/>
+</svg>"""
+
 with gr.Blocks(title="Retenção de clientes — Telco") as demo:
-    gr.Markdown(
+    with gr.Row(equal_height=True):
+        with gr.Column(scale=4):
+            header = gr.Markdown(
         f"# Retenção de clientes — risco de churn\n"
         f"Modelo **{MODEL['name']}**. Holdout, clientes estabelecidos (tenure > 3): "
         f"{_metrics(MODEL['holdout_estabelecidos'])}; Churn Score IBM nos mesmos clientes: "
@@ -211,21 +280,27 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         "ℹ️ Usamos este modelo e não o Churn Score da IBM porque dá probabilidades calibradas "
         "(Brier mais baixo), de que P(churn) × CLTV e a decisão de desconto precisam, e porque "
         "usa só variáveis conhecidas antes da saída.")
+            lang = gr.Radio(["Português", "English"], value="Português",
+                            label="Nomes das caixas / Field names")
+        with gr.Column(scale=1, min_width=160):
+            gr.HTML(HEADER_ART)
     with gr.Tab("Cliente individual"):
-        inputs = []
+        inputs, accordions = [], []
         with gr.Row():
             with gr.Column(scale=3):
                 for group, cols in GROUPS.items():
                     if not cols:
                         continue
-                    with gr.Accordion(group, open=group in ("Perfil", "Contrato e faturação")):
+                    with gr.Accordion(_label(group),
+                                      open=group in ("Perfil", "Contrato e faturação")) as acc:
+                        accordions.append(acc)
                         with gr.Row():
                             inputs += [_component(c) for c in cols]
             with gr.Column(scale=2):
                 gr.Markdown("### Decisão de desconto")
-                cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente (€)",
+                cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
                                  minimum=0, info="Por omissão, a mediana do treino")
-                discount = gr.Number(value=10, label="Desconto mensal (€)", minimum=0)
+                discount = gr.Number(value=10, label="Desconto mensal ($)", minimum=0)
                 months = gr.Number(value=6, label="Duração do desconto (meses)", minimum=0,
                                    precision=0)
                 effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
@@ -238,6 +313,8 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         factors = gr.Dataframe(label="Principais fatores deste cliente (P(churn) se a variável "
                                      "tivesse o valor típico; mostra associação, não causa)",
                                interactive=False)
+        lang.change(relabel, inputs=lang,
+                    outputs=[*inputs, cltv, discount, months, effectiveness, *accordions])
         run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
                   outputs=[risk, decision, factors])
 
