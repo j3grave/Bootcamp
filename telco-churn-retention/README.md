@@ -257,29 +257,31 @@ Decidimos escolher por ROC AUC porque a equipa de retenção trabalha com uma li
 
 ### Resultados
 
-Holdout de 1.318 clientes (`13_holdout.csv` e `13d_holdout_estabelecidos.csv`). O modelo escolhido é o **Gradient Boosting** (AUC em CV 0,938 ± 0,004; a Logistic Regression fica a 0,024).
+Holdout de 1.318 clientes (`13_holdout.csv` e `13d_holdout_estabelecidos.csv`). O modelo escolhido é o **Gradient Boosting** (AUC em CV 0,937 ± 0,005; a Logistic Regression fica a 0,023).
 
 | Clientes do holdout | Score | ROC AUC | PR AUC | Brier |
 |---|---|---|---|---|
-| Todos (1.318) | Gradient Boosting | 0,935 | 0,881 | 0,087 |
+| Todos (1.318) | Gradient Boosting | 0,934 | 0,879 | 0,088 |
 | | Churn Score IBM | 0,941 | 0,876 | 0,214 |
 | | Regra de negócio | 0,841 | 0,622 | 0,135 |
-| Estabelecidos, tenure > 3 (1.183) | Gradient Boosting | 0,898 | 0,724 | 0,097 |
+| Estabelecidos, tenure > 3 (1.183) | Gradient Boosting | 0,897 | 0,716 | 0,098 |
 | | Churn Score IBM | 0,939 | 0,831 | 0,234 |
 
 O Churn Score IBM ordena melhor, sobretudo nos clientes estabelecidos. Decidimos usar o nosso modelo na priorização na mesma, por três razões:
 
-1. dá probabilidades calibradas, de que P × CLTV e a decisão de desconto precisam (Brier 0,097 contra 0,234; o Churn Score / 100 não é uma probabilidade);
-2. usa só variáveis conhecidas antes do churn, enquanto não sabemos com que informação o Churn Score foi calculado;
-3. bate a Dummy e a regra de negócio, sem sobreajuste (AUC treino − CV = 0,037).
+1. usa só variáveis conhecidas antes do churn. O Churn Score separa as classes de forma perfeita (nenhum churner abaixo de 65, nenhum cliente que ficou acima de 80), o mesmo padrão do Satisfaction Score: tudo indica que foi gerado já a conhecer o resultado, e não existe para um cliente novo;
+2. dá probabilidades calibradas, de que P × CLTV e a decisão de desconto precisam (Brier 0,098 contra 0,234; o Churn Score / 100 não é uma probabilidade);
+3. bate a Dummy e a regra de negócio, sem sobreajuste (AUC treino − CV = 0,025).
+
+Calibrado só no treino (isotónico), o score IBM chegaria a Brier 0,065 e cobriria 71,6% do CLTV no top 20% dos estabelecidos, contra 61,3% do nosso modelo. Por causa do ponto 1, fica como referência e não como solução: não se reproduz, nem se audita ou retreina.
 
 A calibração confirma-se nos clientes estabelecidos do holdout (`13e_calibracao_estabelecidos.csv`):
 
 | Faixa de P(churn) | % dos estabelecidos | P média | Churn real |
 |---|---|---|---|
-| < 30% | 74% | 7% | 8% |
-| 30–60% | 14% | 44% | 39% |
-| ≥ 60% | 12% | 77% | 76% |
+| < 30% | 75% | 7% | 8% |
+| 30–60% | 13% | 44% | 35% |
+| ≥ 60% | 12% | 78% | 77% |
 
 Com o Satisfaction Score, o AUC sobe para 0,996: é o sinal de leakage que nos levou a deixá-lo de fora.
 
@@ -304,26 +306,27 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 O modelo decide quem recebe um contacto ou um desconto, por isso verificámos se trata os grupos de clientes da mesma forma.
 
 - **`Gender` saiu do modelo.** É um atributo protegido e não tem poder preditivo (Cramér's V = 0,006). Retirá-lo mudou o AUC em CV de 0,938 para 0,937.
-- **`Age` e `Married` ficam, auditados.** Sem eles o AUC no holdout desce só de 0,935 para 0,933 (`16b_variante_sem_atributos_sensiveis.csv`), mas a auditoria não mostra tratamento desigual. Fica como decisão do negócio retirá-los na mesma.
+- **`Age` e `Married` ficam, auditados.** Sem eles o AUC no holdout desce só de 0,934 para 0,932 (`16b_variante_sem_atributos_sensiveis.csv`), mas a auditoria não mostra tratamento desigual. Fica como decisão do negócio retirá-los na mesma.
 - **Auditoria no holdout** (`16_equidade_holdout.csv`, também na secção 8.1 do notebook 02):
 
 | Grupo | Clientes | Churn real | P média | AUC | Sinalizados (top 20%) |
 |---|---:|---:|---:|---:|---:|
-| Female | 636 | 28,0% | 27,8% | 0,933 | 25,6% |
-| Male | 682 | 28,7% | 29,1% | 0,937 | 28,2% |
-| < 30 anos | 275 | 22,9% | 24,3% | 0,940 | 23,3% |
-| 30–64 anos | 850 | 27,3% | 27,2% | 0,928 | 24,6% |
-| 65+ anos | 193 | 40,9% | 39,9% | 0,949 | 42,5% |
-| Not married | 674 | 36,9% | 37,6% | 0,919 | 35,9% |
-| Married | 644 | 19,4% | 18,9% | 0,950 | 17,5% |
+| Female | 636 | 28,0% | 27,6% | 0,934 | 24,4% |
+| Male | 682 | 28,7% | 29,1% | 0,935 | 27,6% |
+| < 30 anos | 275 | 22,9% | 24,0% | 0,937 | 20,4% |
+| 30–64 anos | 850 | 27,3% | 27,2% | 0,927 | 24,4% |
+| 65+ anos | 193 | 40,9% | 39,9% | 0,947 | 41,5% |
+| Not married | 674 | 36,9% | 37,5% | 0,916 | 34,4% |
+| Married | 644 | 19,4% | 18,8% | 0,950 | 17,2% |
 
-  O AUC fica entre 0,92 e 0,95 em todos os grupos e a P média acompanha o churn real (calibração por grupo). Os clientes com 65+ anos são mais sinalizados porque saem mais, não acima do seu churn real. O recall no corte da capacidade é mais alto nos 65+ (87%) do que nos 30–64 (71%): uma campanha pela lista apanha proporcionalmente mais churners mais velhos.
+  O AUC fica entre 0,92 e 0,95 em todos os grupos e a P média acompanha o churn real (calibração por grupo). Os clientes com 65+ anos são mais sinalizados porque saem mais, não acima do seu churn real. O recall no corte da capacidade é mais alto nos 65+ (87%) do que nos 30–64 (70%): uma campanha pela lista apanha proporcionalmente mais churners mais velhos.
 - **Supervisão humana.** O modelo ordena; a equipa de retenção decide o contacto e a oferta. As ações por segmento são hipóteses a testar com grupo de controlo.
 - **IA no desenvolvimento.** Usámos assistentes de IA (Claude) para rever código, documentação e gráficos. Todas as alterações foram revistas pela equipa, passam nos testes (`pytest`) e as decisões de modelação são nossas.
 
 ### Limitações
 
 - **Brier e log loss da IBM** são indicativos: o score / 100 não é uma probabilidade. A comparação justa é por ROC AUC, PR AUC e curva de captura.
+- **O Churn Score parece conhecer o resultado.** Separa churners e não churners sem sobreposição (65–96 contra 5–80). É uma referência, não um alvo a bater: o nosso modelo não o pode igualar usando só o que se sabe antes da saída.
 - **Validação cruzada não aninhada.** O tuning e a comparação usam os mesmos folds, por isso o AUC em CV do vencedor é ligeiramente otimista. A confirmação final é no holdout, que não entrou no tuning.
 - **Uso do holdout.** Não serve para escolher modelos nem hiperparâmetros. É usado depois disso para as métricas finais, a variante com Satisfaction Score, a importância das variáveis, a curva de captura e o valor líquido dos cenários.
 - **Variáveis geográficas.** `Latitude`, `Longitude` e `Population` entram (AUC univariada 0,52–0,54). `City`, `Zip Code`, `Lat Long`, `Country` e `State` saem.

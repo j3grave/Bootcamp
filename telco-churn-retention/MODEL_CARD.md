@@ -54,7 +54,7 @@ Requer `scikit-learn==1.9.1`, a versão com que o artefacto foi gravado.
 ## Limitações
 
 - **Clientes novos.** Os recentes que ficam são registados como *Joined* e saem do treino; os que saem ficam como *Churned*. Por isso, no treino, todos os clientes com tenure ≤ 3 saíram. É um efeito do registo, não comportamento. Para estes clientes a app mostra um aviso e usa uma regra de onboarding.
-- **A IBM ordena melhor.** O Churn Score tem AUC mais alto, sobretudo nos clientes estabelecidos. Decidimos usar este modelo porque dá probabilidades calibradas (Brier muito mais baixo), necessárias para P × CLTV, e usa só variáveis conhecidas antes da saída. Não substitui o Churn Score como ordenação.
+- **A IBM ordena melhor, mas o score parece conhecer o resultado.** O Churn Score tem AUC mais alto, sobretudo nos clientes estabelecidos, e calibrado no treino teria até melhor Brier (0,065 contra 0,098). Mas separa as classes sem sobreposição (nenhum churner abaixo de 65, nenhum cliente que ficou acima de 80), o que indica que foi gerado já a conhecer a saída. Usamos este modelo porque usa só variáveis conhecidas antes da saída e dá probabilidades calibradas para P × CLTV; o Churn Score fica como referência.
 - **Desconto.** O modelo prevê risco, não o efeito de uma ação. A eficácia do desconto na app é um pressuposto a medir com grupo de controlo.
 - **Dados sintéticos e sem datas.** Os padrões podem não se transferir para dados reais e não há validação temporal.
 - **Importância das variáveis** mostra associação, não causa.
