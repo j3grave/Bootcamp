@@ -62,7 +62,12 @@ COLUMNS = list(FORM)
 CAPACITY_CUT = MODEL["capacity_cut"]   # P(churn) do top 20% dos clientes estabelecidos
 
 # Ordem e grupos do formulário (as variáveis que não estão aqui vão para "Outros")
+# As 6 com maior permutation importance (outputs/tables/14_importancia_permutacao.csv):
+# cerca de 90% da importância total. As restantes ficam fechadas, com o valor típico.
+MAIN = ["Contract", "Tenure in Months", "Number of Referrals", "Number of Dependents",
+        "Monthly Charge", "Age"]
 GROUPS = {
+    "Principais": MAIN,
     "Perfil": ["Gender", "Age", "Married", "Number of Dependents", "Number of Referrals"],
     "Contrato e faturação": ["Tenure in Months", "Contract", "Offer", "Payment Method",
                              "Paperless Billing", "Monthly Charge", "Total Charges",
@@ -75,7 +80,8 @@ GROUPS = {
                  "Unlimited Data"],
     "Localização": ["Latitude", "Longitude", "Population"],
 }
-GROUPS = {g: [c for c in cols if c in FORM] for g, cols in GROUPS.items()}
+GROUPS = {g: [c for c in cols if c in FORM and (g == "Principais" or c not in MAIN)]
+          for g, cols in GROUPS.items()}
 GROUPS["Outros"] = [c for c in COLUMNS if not any(c in g for g in GROUPS.values())]
 ORDER = [c for cols in GROUPS.values() for c in cols]
 
@@ -101,8 +107,12 @@ PT = {
     "Population": "População da zona",
     "Perfil": "Perfil", "Contrato e faturação": "Contrato e faturação", "Serviços": "Serviços",
     "Localização": "Localização", "Outros": "Outros",
+    "Principais": "Variáveis principais",
+    "Restantes": "Outras variáveis (efeito pequeno no modelo; valor típico por omissão)",
 }
-EN = {"Perfil": "Profile", "Contrato e faturação": "Contract and billing",
+EN = {"Principais": "Main variables",
+      "Restantes": "Other variables (small effect on the model; typical value by default)",
+      "Perfil": "Profile", "Contrato e faturação": "Contract and billing",
       "Serviços": "Services", "Localização": "Location", "Outros": "Other"}
 # Caixas da decisão de desconto: (português, inglês)
 DECISION_LABELS = [("CLTV do cliente ($)", "Customer CLTV ($)"),
@@ -123,7 +133,8 @@ def relabel(lang_choice: str):
     i = 0 if lang == "pt" else 1
     return ([gr.update(label=_label(c, lang)) for c in ORDER]
             + [gr.update(label=pair[i]) for pair in DECISION_LABELS]
-            + [gr.update(label=_label(g, lang)) for g in GROUPS if GROUPS[g]])
+            + [gr.update(label=_label(g, lang)) for g in GROUPS if GROUPS[g]]
+            + [gr.update(label=_label("Restantes", lang))])
 
 
 def _component(col: str):
@@ -131,7 +142,9 @@ def _component(col: str):
     s = FORM[col]
     if "options" in s:
         return gr.Dropdown(choices=s["options"], value=s["default"], label=_label(col))
-    return gr.Number(value=round(s["default"], 2), label=_label(col), minimum=0 if s["min"] >= 0 else None,
+    return gr.Number(value=round(s["default"], 2), label=_label(col),
+                     minimum=s["min"], maximum=s["max"],
+                     info=f"Treino: {s['min']:g} a {s['max']:g}",
                      precision=0 if s["integer"] else 2)
 
 
@@ -288,14 +301,18 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         inputs, accordions = [], []
         with gr.Row():
             with gr.Column(scale=3):
-                for group, cols in GROUPS.items():
-                    if not cols:
-                        continue
-                    with gr.Accordion(_label(group),
-                                      open=group in ("Perfil", "Contrato e faturação")) as acc:
-                        accordions.append(acc)
-                        with gr.Row():
-                            inputs += [_component(c) for c in cols]
+                with gr.Accordion(_label("Principais"), open=True) as acc:
+                    accordions.append(acc)
+                    with gr.Row():
+                        inputs += [_component(c) for c in GROUPS["Principais"]]
+                with gr.Accordion(_label("Restantes"), open=False) as others:
+                    for group, cols in GROUPS.items():
+                        if group == "Principais" or not cols:
+                            continue
+                        with gr.Accordion(_label(group), open=True) as acc:
+                            accordions.append(acc)
+                            with gr.Row():
+                                inputs += [_component(c) for c in cols]
             with gr.Column(scale=2):
                 gr.Markdown("### Decisão de desconto")
                 cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
@@ -310,11 +327,13 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                 risk = gr.Markdown()
                 decision = gr.Markdown()
                 gr.Markdown(NOTE, elem_classes="nota")
-        factors = gr.Dataframe(label="Principais fatores deste cliente (P(churn) se a variável "
-                                     "tivesse o valor típico; mostra associação, não causa)",
+        factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
+                                     "variável tivesse o valor típico. Só aparecem as variáveis em "
+                                     "que o cliente difere do típico, por isso podem não coincidir "
+                                     "com as variáveis principais do modelo (associação, não causa)",
                                interactive=False)
         lang.change(relabel, inputs=lang,
-                    outputs=[*inputs, cltv, discount, months, effectiveness, *accordions])
+                    outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others])
         run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
                   outputs=[risk, decision, factors])
 
