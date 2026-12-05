@@ -70,15 +70,17 @@ def stage_cv(d):
     )
     step(f"Modelo escolhido: {reason}")
 
-    # Capacidade da equipa: P(churn) do top 20% dos clientes estabelecidos, fixada nas
-    # previsões out-of-fold do treino e aplicada depois ao holdout e à app
+    # Limiar oficial: o de F1 máximo do modelo escolhido, nas previsões out-of-fold do treino.
+    # O top 20% dos estabelecidos (capacidade da equipa) fica como referência.
+    # Os dois são fixados aqui e aplicados depois ao holdout e à app.
     est = features.is_established(d.train).to_numpy()
     cut = modelling.capacity_threshold(oof[best][est])
-    thresholds = {"0,5 (por omissão)": 0.5, "top 20% dos estabelecidos": cut}
+    thresholds = {"F1 máximo (oficial)": float(cv_table.loc[best, "limiar_f1"]),
+                  "top 20% dos estabelecidos (capacidade)": cut}
     modelling.decision_table(y[est], oof[best][est], thresholds).to_csv(
         TAB_DIR / "11e_limiares_cv.csv"
     )
-    cv_plots(d, cv_table, oof, best, cut)
+    cv_plots(d, cv_table, oof, best, thresholds["F1 máximo (oficial)"])
     return best_params, models, cv_table, best, reason, thresholds
 
 
@@ -110,13 +112,16 @@ def cv_plots(d, cv_table, oof, best, cut) -> None:
 
 
 def stage_satisfaction(d, best_params, cv_table, best, rapido: bool):
-    """Variante do modelo escolhido com Satisfaction Score, para medir o leakage."""
+    """Variante do modelo escolhido com Satisfaction Score, para medir o leakage.
+
+    Devolve o modelo e o seu limiar de F1 máximo em CV (None no modo rápido).
+    """
     features_sat = d.NUM + ["Satisfaction Score"] + d.CAT
     model_sat = modelling.build_models(
         d.NUM + ["Satisfaction Score"], d.CAT, best_params, baseline=False
     )[best]
     if rapido:
-        return model_sat
+        return model_sat, None
     step("Variante com Satisfaction Score...")
     cv_sat, _ = modelling.cv_evaluate(
         {best + " — com Satisfaction": model_sat},
@@ -129,10 +134,10 @@ def stage_satisfaction(d, best_params, cv_table, best, rapido: bool):
     pd.concat([without, cv_sat[modelling.SUMMARY_COLS]]).to_csv(
         TAB_DIR / "12_variante_satisfaction.csv"
     )
-    return model_sat
+    return model_sat, float(cv_sat["limiar_f1"].iloc[0])
 
 
-def stage_holdout(d, models, best, model_sat, thresholds):
+def stage_holdout(d, models, best, model_sat, thresholds, f1_cuts):
     """Avaliação final no holdout (uma única vez), também só nos clientes estabelecidos."""
     step("Avaliação final no holdout...")
     y_train, y_test = d.train[d.TARGET], d.test[d.TARGET]
@@ -143,7 +148,7 @@ def stage_holdout(d, models, best, model_sat, thresholds):
     probas[best + " + Satisfaction (leakage)"] = modelling.fit_predict(
         {"sat": model_sat}, d.train[features_sat], y_train, d.test[features_sat]
     )["sat"]
-    holdout = modelling.holdout_report(probas, y_test, d.test["Churn Score"])
+    holdout = modelling.holdout_report(probas, y_test, d.test["Churn Score"], f1_cuts)
     holdout.to_csv(TAB_DIR / "13_holdout.csv")
     p_test = probas[best]
     modelling.calibration_table(y_test, p_test).to_csv(
@@ -153,7 +158,7 @@ def stage_holdout(d, models, best, model_sat, thresholds):
     # Clientes estabelecidos (tenure > 3): os que entram na lista de prioridade
     est = features.is_established(d.test).to_numpy()
     holdout_est = modelling.holdout_report(
-        {best: p_test[est]}, y_test[est], d.test.loc[est, "Churn Score"]
+        {best: p_test[est]}, y_test[est], d.test.loc[est, "Churn Score"], f1_cuts
     )
     holdout_est.to_csv(TAB_DIR / "13d_holdout_estabelecidos.csv")
     modelling.decision_table(y_test[est], p_test[est], thresholds).to_csv(
@@ -273,7 +278,7 @@ def print_summary(best, reason, holdout, holdout_est, r, rule) -> None:
                 m = table.loc[model]
                 print(
                     f"  {model:<32} AUC {m['auc']:.3f} | PR-AUC {m['pr_auc']:.3f}"
-                    f" | Brier {m['brier']:.3f}"
+                    f" | Brier {m['brier']:.3f} | F1 {m['f1']:.3f}"
                 )
     # Comparar sempre ordenações do mesmo tipo: P × CLTV com P × CLTV, só P com só P
     print("Top 20% dos clientes estabelecidos (% do CLTV perdido coberto):")
@@ -317,8 +322,12 @@ def main() -> None:
         f" | Joined {len(d.joined)}"
     )
     best_params, models, cv_table, best, reason, thresholds = stage_cv(d)
-    model_sat = stage_satisfaction(d, best_params, cv_table, best, args.rapido)
-    holdout, holdout_est, p_test = stage_holdout(d, models, best, model_sat, thresholds)
+    model_sat, t_sat = stage_satisfaction(d, best_params, cv_table, best, args.rapido)
+    # Limiar de F1 máximo de cada score, fixado no treino, para as métricas do holdout
+    f1_cuts = cv_table["limiar_f1"].to_dict()
+    if t_sat is not None:
+        f1_cuts[best + " + Satisfaction (leakage)"] = t_sat
+    holdout, holdout_est, p_test = stage_holdout(d, models, best, model_sat, thresholds, f1_cuts)
     est = features.is_established(d.test).to_numpy()
     r = stage_retention(d, d.test[est], p_test[est])
     rule, onboarding_joined = stage_onboarding(d)
@@ -340,7 +349,8 @@ def main() -> None:
         holdout_estabelecidos=holdout_est.loc[best].to_dict(),
         benchmark_holdout_estabelecidos=holdout_est.loc[modelling.BENCHMARK].to_dict(),
         thresholds=thresholds,
-        capacity_cut=thresholds["top 20% dos estabelecidos"],
+        f1_cut=thresholds["F1 máximo (oficial)"],
+        capacity_cut=thresholds["top 20% dos estabelecidos (capacidade)"],
         form=scoring.form_spec(d.train, inputs),
         cltv_median=float(d.train["CLTV"].median()),
     )

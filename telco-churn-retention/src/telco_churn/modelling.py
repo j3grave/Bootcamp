@@ -20,9 +20,10 @@ from .config import ARTIFACTS_DIR, DATA_PROCESSED, RANDOM_STATE
 from .preprocessing import build_preprocessors
 
 CV = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
-THRESHOLD = 0.5            # limiar por omissão das métricas que precisam de uma decisão sim/não
+THRESHOLD = 0.5            # limiar usado só quando um score não tem limiar de F1 calculado
+F1_GRID = np.linspace(0.05, 0.95, 91).round(2)   # limiares onde se procura o F1 máximo
 CAPACITY_SHARE = 0.20      # a equipa de retenção contacta, no máximo, 20% dos clientes
-LR_MARGIN = 0.01           # margem de AUC para preferirmos a regressão logística (ver select_model)
+LR_MARGIN = 0.01           # margem de F1 para preferirmos a regressão logística (ver select_model)
 
 # --- Modelos ----------------------------------------------------------------------------
 # Modelo: (pré-processador, estimador, grelha do GridSearchCV)
@@ -67,11 +68,11 @@ METRICS = {
     "pr_auc": ("PR AUC (average precision): ordenação com foco nos churners", True),
     "brier": ("Brier: erro quadrático médio das probabilidades (calibração)", False),
     "log_loss": ("Log loss: penaliza probabilidades confiantes e erradas", False),
-    "accuracy": ("Accuracy: % de clientes bem classificados (limiar 0,5)", True),
-    "balanced_accuracy": ("Balanced accuracy: média do recall em cada classe (limiar 0,5)", True),
-    "precision": ("Precision: % de sinalizados que saíram de facto (limiar 0,5)", True),
-    "recall": ("Recall: % de churners que foram sinalizados (limiar 0,5)", True),
-    "f1": ("F1: média harmónica de precision e recall (limiar 0,5)", True),
+    "accuracy": ("Accuracy: % de clientes bem classificados (limiar de F1 máximo)", True),
+    "balanced_accuracy": ("Balanced accuracy: média do recall em cada classe (limiar de F1 máximo)", True),
+    "precision": ("Precision: % de sinalizados que saíram de facto (limiar de F1 máximo)", True),
+    "recall": ("Recall: % de churners que foram sinalizados (limiar de F1 máximo)", True),
+    "f1": ("F1: média harmónica de precision e recall (limiar de F1 máximo)", True),
 }
 SUMMARY_COLS = ["auc", "auc_std", "pr_auc", "brier"]   # resumo usado na tabela de variantes
 
@@ -186,10 +187,10 @@ def _fit_fold(model, X, y, tr, va):
     return tr, va, m.predict_proba(X.iloc[tr])[:, 1], m.predict_proba(X.iloc[va])[:, 1]
 
 
-def _summary_row(name: str, val_scores: list, train_scores: list) -> dict:
+def _summary_row(name: str, val_scores: list, train_scores: list, threshold: float) -> dict:
     """Média e desvio-padrão por métrica nos folds de validação, e média nos de treino."""
     val, trn = pd.DataFrame(val_scores), pd.DataFrame(train_scores)
-    row = {"modelo": name}
+    row = {"modelo": name, "limiar_f1": threshold}
     for m in METRICS:
         row[m] = val[m].mean()
         row[f"{m}_std"] = val[m].std()
@@ -204,6 +205,8 @@ def cv_evaluate(models: dict, X: pd.DataFrame, y: pd.Series,
     benchmarks: {nome: score em [0, 1]} que não se treinam (o Churn Score IBM / 100).
     Devolve (tabela, oof): a tabela tem a média e o desvio-padrão de cada métrica em validação
     e a média no treino (auc_train − auc = sobreajuste); oof tem as P(churn) out-of-fold.
+    As métricas com decisão sim/não usam o limiar de F1 máximo de cada score (coluna limiar_f1),
+    procurado nas previsões out-of-fold, para todos serem comparados no seu melhor ponto.
     """
     y = y.reset_index(drop=True)
     X = X.reset_index(drop=True)
@@ -212,20 +215,21 @@ def cv_evaluate(models: dict, X: pd.DataFrame, y: pd.Series,
     for name, model in models.items():
         runs = Parallel(n_jobs=-1)(delayed(_fit_fold)(model, X, y, tr, va) for tr, va in folds)
         p_oof = np.zeros(len(y))
-        val_scores, train_scores = [], []
-        for tr, va, p_tr, p_va in runs:
+        for _, va, _, p_va in runs:
             p_oof[va] = p_va
-            val_scores.append(classification_metrics(y.iloc[va], p_va))
-            train_scores.append(classification_metrics(y.iloc[tr], p_tr))
-        rows.append(_summary_row(name, val_scores, train_scores))
+        t = best_f1_threshold(y, p_oof)
+        rows.append(_summary_row(
+            name, [classification_metrics(y.iloc[va], p_va, t) for _, va, _, p_va in runs],
+            [classification_metrics(y.iloc[tr], p_tr, t) for tr, _, p_tr, _ in runs], t))
         oof[name] = p_oof
     for name, score in (benchmarks or {}).items():
         score = np.asarray(score, dtype=float)
+        t = best_f1_threshold(y, score)
         rows.append(_summary_row(
-            name, [classification_metrics(y.iloc[va], score[va]) for _, va in folds],
-            [classification_metrics(y.iloc[tr], score[tr]) for tr, _ in folds]))
+            name, [classification_metrics(y.iloc[va], score[va], t) for _, va in folds],
+            [classification_metrics(y.iloc[tr], score[tr], t) for tr, _ in folds], t))
         oof[name] = score
-    table = pd.DataFrame(rows).set_index("modelo").sort_values("auc", ascending=False)
+    table = pd.DataFrame(rows).set_index("modelo").sort_values("f1", ascending=False)
     return table, oof
 
 
@@ -240,17 +244,18 @@ def metrics_view(table: pd.DataFrame, kind: str = "cv") -> pd.DataFrame:
 def select_model(table: pd.DataFrame) -> tuple[str, str]:
     """Escolhe o modelo final e devolve (nome, justificação).
 
-    Decidimos escolher o maior ROC AUC em CV. Se a regressão logística ficar a menos de
-    LR_MARGIN do melhor, escolhemos a regressão logística, por ser mais fácil de explicar.
+    Decidimos escolher o maior F1 em CV, cada modelo no seu limiar de F1 máximo. Se a regressão
+    logística ficar a menos de LR_MARGIN do melhor, escolhemos a regressão logística, por ser
+    mais fácil de explicar.
     """
-    candidates = table.drop(index=REFERENCES, errors="ignore")["auc"]
+    candidates = table.drop(index=REFERENCES, errors="ignore")["f1"]
     best = candidates.idxmax()
     gap = candidates[best] - candidates["Logistic Regression"]
     if best != "Logistic Regression" and gap < LR_MARGIN:
         return "Logistic Regression", (
-            f"{best} tem o maior AUC em CV, mas a Logistic Regression fica a {gap:.3f} "
+            f"{best} tem o maior F1 em CV, mas a Logistic Regression fica a {gap:.3f} "
             f"(menos de {LR_MARGIN}) e é mais fácil de explicar.")
-    return best, (f"{best} tem o maior AUC em CV ({candidates[best]:.3f}); a Logistic "
+    return best, (f"{best} tem o maior F1 em CV ({candidates[best]:.3f}); a Logistic "
                   f"Regression fica a {gap:.3f}, acima da margem de {LR_MARGIN}.")
 
 
@@ -265,6 +270,11 @@ def threshold_table(y, p, thresholds=(0.2, 0.3, 0.4, 0.5, 0.6)) -> pd.DataFrame:
                      "f1": metrics.f1_score(y, f, zero_division=0),
                      "pct_sinalizados": f.mean()})
     return pd.DataFrame(rows).set_index("limiar")
+
+
+def best_f1_threshold(y, p) -> float:
+    """Limiar da F1_GRID com o maior F1 (em caso de empate, o mais baixo)."""
+    return float(threshold_table(y, p, F1_GRID)["f1"].idxmax())
 
 
 def capacity_threshold(p, share: float = CAPACITY_SHARE) -> float:
@@ -315,11 +325,17 @@ def save_bundle(path, model, name: str, features: list[str], target: str, best_p
                  "best_params": best_params, "cv": cv, "holdout": holdout, **extra}, path)
 
 
-def holdout_report(probas: dict, y: pd.Series, benchmark: pd.Series) -> pd.DataFrame:
-    """Nove métricas no holdout para cada modelo e para o Churn Score IBM (0–100 -> 0–1)."""
-    rows = {name: classification_metrics(y, p) for name, p in probas.items()}
-    rows[BENCHMARK] = classification_metrics(y, benchmark / 100)
-    return pd.DataFrame(rows).T.sort_values("auc", ascending=False)
+def holdout_report(probas: dict, y: pd.Series, benchmark: pd.Series,
+                   thresholds: dict) -> pd.DataFrame:
+    """Nove métricas no holdout para cada modelo e para o Churn Score IBM (0–100 -> 0–1).
+
+    thresholds: {nome: limiar de F1 máximo fixado no treino} (coluna limiar_f1 do cv_evaluate);
+    um score sem limiar usa THRESHOLD.
+    """
+    scores = {**probas, BENCHMARK: benchmark / 100}
+    rows = {n: {**classification_metrics(y, p, thresholds.get(n, THRESHOLD)),
+                "limiar": thresholds.get(n, THRESHOLD)} for n, p in scores.items()}
+    return pd.DataFrame(rows).T.sort_values("f1", ascending=False)
 
 
 def permutation_ranking(model, X: pd.DataFrame, y) -> pd.Series:

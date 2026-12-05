@@ -32,7 +32,7 @@ Ficam de fora as colunas que codificam o resultado (Customer Status, Churn Label
 
 Quatro modelos (regressão logística, árvore de decisão, Random Forest, Gradient Boosting), afinados com `GridSearchCV` em grelhas pequenas e comparados no mesmo 5-fold estratificado. As referências são a taxa de churn (Dummy), uma regra de negócio sem ML (Month-to-Month, tenure ≤ 12 meses, fibra ótica) e o Churn Score da IBM.
 
-Decidimos escolher o modelo de maior ROC AUC em CV, exceto se a regressão logística ficar a menos de 0,01 dele. O holdout é usado uma única vez.
+Os hiperparâmetros de cada modelo são afinados por ROC AUC. Entre modelos, decidimos escolher o de maior F1 em CV, cada um no seu limiar de F1 máximo, exceto se a regressão logística ficar a menos de 0,01 dele. O limiar de F1 máximo do modelo escolhido é o limiar oficial de decisão. O holdout é usado uma única vez.
 
 As métricas desta versão estão na secção final, gerada a partir do artefacto no momento da publicação.
 
@@ -46,6 +46,7 @@ bundle = joblib.load(hf_hub_download(repo_id="tvf007/EDSBG1TP2-model",
                                      filename="final_model.joblib"))
 # bundle["model"]: Pipeline scikit-learn (pré-processador + classificador)
 # bundle["features"]: colunas de entrada (as derivadas calculam-se com telco_churn.features.add_features)
+# bundle["f1_cut"]: limiar oficial (F1 máximo); P(churn) ≥ f1_cut = sinalizado como risco de churn
 # bundle["capacity_cut"]: P(churn) a partir da qual um cliente estabelecido está no top 20% de risco
 ```
 

@@ -15,7 +15,7 @@ short_description: Risco de churn e decisão de desconto (EDSB 2026)
 
 App do projeto Telco Customer Churn (EDSB 2026, NOVA IMS).
 
-Preencher as variáveis do cliente (por omissão, os valores típicos do treino) e obter a P(churn), se o cliente está no top 20% de risco dos clientes estabelecidos, os fatores deste cliente, a recomendação de desconto e o desconto mensal máximo que compensa.
+Preencher as variáveis do cliente (por omissão, os valores típicos do treino) e obter a P(churn), se o cliente é sinalizado como risco de churn (limiar de F1 máximo), os fatores deste cliente, a recomendação de desconto e o desconto mensal máximo que compensa.
 
 Os clientes com tenure ≤ 3 não entram na prioridade de contacto. No treino, todos os clientes com tão poucos meses saíram por causa da forma como os estados foram registados, por isso a P(churn) deles é uma extrapolação.
 

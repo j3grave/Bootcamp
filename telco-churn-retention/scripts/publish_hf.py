@@ -32,11 +32,14 @@ def metrics_section(bundle: dict) -> str:
             ("Churn Score IBM", "tenure > 3", bundle["benchmark_holdout_estabelecidos"])]
     lines = ["## Métricas desta versão", "",
              f"Seleção: {bundle['selection']}", "",
-             f"AUC em validação cruzada: {bundle['cv']['auc']:.3f} ± {bundle['cv']['auc_std']:.3f}.",
-             "", "| | Clientes do holdout | AUC | PR AUC | Brier |", "|---|---|---|---|---|"]
+             f"F1 em validação cruzada: {bundle['cv']['f1']:.3f} ± {bundle['cv']['f1_std']:.3f}, "
+             f"no limiar {bundle['f1_cut']:.2f} (F1 máximo).",
+             "", "| | Clientes do holdout | F1 | AUC | PR AUC | Brier |", "|---|---|---|---|---|---|"]
     for name, subset, m in rows:
-        lines.append(f"| {name} | {subset} | {m['auc']:.3f} | {m['pr_auc']:.3f} | {m['brier']:.3f} |")
-    lines += ["", f"Top 20% de risco dos clientes estabelecidos: P(churn) ≥ "
+        lines.append(f"| {name} | {subset} | {m['f1']:.3f} | {m['auc']:.3f} | {m['pr_auc']:.3f} "
+                     f"| {m['brier']:.3f} |")
+    lines += ["", f"Limiar oficial (F1 máximo): P(churn) ≥ {bundle['f1_cut']:.2f}. "
+                  f"Referência de capacidade, top 20% dos clientes estabelecidos: P(churn) ≥ "
                   f"{bundle['capacity_cut']:.3f}."]
     return "\n".join(lines) + "\n"
 

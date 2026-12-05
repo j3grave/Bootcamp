@@ -33,7 +33,7 @@ def holdout(bundle):
 def test_artefacto_tem_as_chaves_da_app(bundle):
     expected = {"model", "name", "features", "target", "best_params", "cv", "holdout",
                 "selection", "benchmark_cv", "benchmark_holdout", "holdout_estabelecidos",
-                "benchmark_holdout_estabelecidos", "thresholds", "capacity_cut", "form",
+                "benchmark_holdout_estabelecidos", "thresholds", "f1_cut", "capacity_cut", "form",
                 "cltv_median"}
     assert expected <= set(bundle)
 

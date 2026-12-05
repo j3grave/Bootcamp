@@ -212,7 +212,7 @@ Das 51 colunas da base unida, o modelo usa 36 (17 numéricas e 19 categóricas).
 |---|---|---|
 | 3 | Modelos e métricas | Quatro modelos, três referências e as nove métricas |
 | 4 | Tuning | `GridSearchCV` com grelhas pequenas e `StratifiedKFold`, só no treino |
-| 5 | Comparação e escolha | Todos no mesmo 5-fold; regra de escolha; limiar do top 20% |
+| 5 | Comparação e escolha | Todos no mesmo 5-fold; escolha por F1; limiar de F1 máximo e top 20% |
 | 6 | Satisfaction Score | Com e sem a variável, para medir o leakage |
 | 7 | Holdout | Avaliação única no teste, ao lado do Churn Score IBM; também só nos clientes estabelecidos |
 | 8 | Interpretação | Permutation importance |
@@ -228,7 +228,9 @@ Das 51 colunas da base unida, o modelo usa 36 (17 numéricas e 19 categóricas).
    - **Dummy:** dá a todos a taxa de churn do treino;
    - **Regra de negócio** (`modelling.BusinessRuleScore`): sem ML, 1 ponto por cada fator de risco tirado da EDA (contrato Month-to-Month, tenure ≤ 12 meses, fibra ótica), de 0 a 3;
    - **Churn Score IBM:** o score / 100 nos mesmos folds.
-4. **Escolha do modelo** (`modelling.select_model`). Decidimos ficar com o modelo de maior ROC AUC em CV. Se a Logistic Regression ficar a menos de 0,01 dele, escolhemos a Logistic Regression, por ser mais fácil de explicar.
+
+   As métricas que precisam de uma decisão sim/não usam o limiar de F1 máximo de cada score, procurado nas suas previsões out-of-fold (de 0,05 a 0,95, de 0,01 em 0,01). Assim cada modelo é comparado no seu melhor ponto, e não num 0,5 que favorece uns e penaliza outros.
+4. **Escolha do modelo** (`modelling.select_model`). Decidimos ficar com o modelo de maior F1 em CV, cada um no seu limiar de F1 máximo. Se a Logistic Regression ficar a menos de 0,01 dele, escolhemos a Logistic Regression, por ser mais fácil de explicar. A ROC AUC continua a afinar os hiperparâmetros dentro de cada modelo (passo 2).
 5. **Holdout.** Usado uma vez, depois da escolha, em todos os clientes e só nos clientes estabelecidos. Os outros modelos aparecem só por transparência.
 
 Usamos validação cruzada em vez de um conjunto de validação fixo porque o extrato não tem datas e, com 6.589 clientes, 20% de validação seria só cerca de 1.300. Com 5 folds, cada cliente do treino é validado uma vez, e o desvio-padrão entre folds mostra se uma diferença é real.
@@ -249,11 +251,11 @@ O pré-processador `linear` faz imputação, `StandardScaler` e one-hot; o `tree
 
 ### Métricas
 
-As quatro primeiras usam as probabilidades; as outras cinco usam o limiar 0,5.
+As quatro primeiras usam as probabilidades; as outras cinco usam o limiar de F1 máximo de cada score.
 
 | Métrica | O que mede | Leitura neste projeto |
 |---|---|---|
-| ROC AUC | Probabilidade de um churner ter score mais alto do que um não-churner | **Métrica de seleção.** 0,5 = acaso |
+| ROC AUC | Probabilidade de um churner ter score mais alto do que um não-churner | Afina os hiperparâmetros e mede a ordenação da lista. 0,5 = acaso |
 | PR AUC | Área sob a curva precision-recall | Foca os churners; a base é 0,28 |
 | Brier | Erro quadrático entre probabilidade e resultado | **Calibração**, precisa para P × CLTV |
 | Log loss | Penaliza probabilidades confiantes e erradas | Também calibração |
@@ -261,25 +263,25 @@ As quatro primeiras usam as probabilidades; as outras cinco usam o limiar 0,5.
 | Balanced accuracy | Média do recall nas duas classes | 0,5 = acaso |
 | Precision | % dos sinalizados que saíram | Contactos bem gastos |
 | Recall | % dos churners sinalizados | Cobertura |
-| F1 | Média harmónica de precision e recall | Equilíbrio no limiar 0,5 |
+| F1 | Média harmónica de precision e recall | **Métrica de seleção**, no limiar de F1 máximo |
 
-Decidimos escolher por ROC AUC porque a equipa de retenção trabalha com uma lista ordenada e contacta os primeiros N que o orçamento permite: o que conta é a ordenação.
+Decidimos escolher por F1 porque a decisão final é sinalizar ou não um cliente, e o F1 equilibra os churners apanhados (recall) com os contactos bem gastos (precision). A ordenação da lista continua a ser vista pela ROC AUC e pela curva de captura.
 
-**Capacidade da equipa.** Além do limiar 0,5, usamos o P(churn) que sinaliza o top 20% dos clientes estabelecidos (`modelling.capacity_threshold`). É fixado nas previsões out-of-fold do treino e aplicado uma vez ao holdout e depois à app. Quantos clientes contactar sai do custo-benefício, não de uma métrica.
+**Limiar de decisão.** O limiar oficial é o de F1 máximo do modelo escolhido nas previsões out-of-fold do treino (0,41): é ele que decide quem é sinalizado como risco de churn, no holdout e na app. Como referência de capacidade, mostramos também o P(churn) que sinaliza o top 20% dos clientes estabelecidos (`modelling.capacity_threshold`, 0,441). Os dois são fixados no treino e aplicados uma vez ao holdout. Quantos clientes contactar sai do custo-benefício, não de uma métrica.
 
 ### Resultados
 
-Holdout de 1.318 clientes (`13_holdout.csv` e `13d_holdout_estabelecidos.csv`). O modelo escolhido é o **Gradient Boosting** (AUC em CV 0,938 ± 0,004; a Logistic Regression fica a 0,024).
+Holdout de 1.318 clientes (`13_holdout.csv` e `13d_holdout_estabelecidos.csv`). O modelo escolhido é o **Gradient Boosting** (F1 em CV 0,787 ± 0,015, no limiar 0,41; o Random Forest tem 0,773 e a Logistic Regression fica a 0,044).
 
-| Clientes do holdout | Score | ROC AUC | PR AUC | Brier |
-|---|---|---|---|---|
-| Todos (1.318) | Gradient Boosting | 0,935 | 0,881 | 0,087 |
-| | Churn Score IBM | 0,941 | 0,876 | 0,214 |
-| | Regra de negócio | 0,841 | 0,622 | 0,135 |
-| Estabelecidos, tenure > 3 (1.183) | Gradient Boosting | 0,898 | 0,724 | 0,097 |
-| | Churn Score IBM | 0,939 | 0,831 | 0,234 |
+| Clientes do holdout | Score | F1 (limiar) | ROC AUC | PR AUC | Brier |
+|---|---|---|---|---|---|
+| Todos (1.318) | Gradient Boosting | 0,767 (0,41) | 0,935 | 0,881 | 0,087 |
+| | Churn Score IBM | 0,739 (0,72) | 0,941 | 0,876 | 0,214 |
+| | Regra de negócio | 0,674 (0,15) | 0,841 | 0,622 | 0,135 |
+| Estabelecidos, tenure > 3 (1.183) | Gradient Boosting | 0,632 (0,41) | 0,898 | 0,724 | 0,097 |
+| | Churn Score IBM | 0,668 (0,72) | 0,939 | 0,831 | 0,234 |
 
-O Churn Score IBM ordena melhor, sobretudo nos clientes estabelecidos. Decidimos usar o nosso modelo na priorização na mesma, por três razões:
+Os limiares de F1 foram fixados no treino e aplicados uma vez ao holdout. Em todos os clientes, o nosso modelo tem o maior F1. Nos clientes estabelecidos, o Churn Score IBM ordena e classifica melhor. Decidimos usar o nosso modelo na priorização na mesma, por três razões:
 
 1. dá probabilidades calibradas, de que P × CLTV e a decisão de desconto precisam (Brier 0,097 contra 0,234; o Churn Score / 100 não é uma probabilidade);
 2. usa só variáveis conhecidas antes do churn, enquanto não sabemos com que informação o Churn Score foi calculado;
@@ -314,7 +316,7 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 ### Limitações
 
 - **Brier e log loss da IBM** são indicativos: o score / 100 não é uma probabilidade. A comparação justa é por ROC AUC, PR AUC e curva de captura.
-- **Validação cruzada não aninhada.** O tuning e a comparação usam os mesmos folds, por isso o AUC em CV do vencedor é ligeiramente otimista. A confirmação final é no holdout, que não entrou no tuning.
+- **Validação cruzada não aninhada.** O tuning e a comparação usam os mesmos folds, e o limiar de F1 máximo é procurado nas mesmas previsões out-of-fold em que se mede o F1. Por isso o F1 em CV do vencedor é ligeiramente otimista. A confirmação final é no holdout, com os limiares já fixados.
 - **Uso do holdout.** Não serve para escolher modelos nem hiperparâmetros. É usado depois disso para as métricas finais, a variante com Satisfaction Score, a importância das variáveis, a curva de captura e o valor líquido dos cenários.
 - **Variáveis geográficas.** `Latitude`, `Longitude` e `Population` entram (AUC univariada 0,52–0,54). `City`, `Zip Code`, `Lat Long`, `Country` e `State` saem.
 - **CLTV.** É um valor previsto pela IBM (2.003 a 6.500), não a soma do que o cliente pagou e vai pagar: em 29% dos clientes o CLTV é menor do que a `Total Revenue` já faturada. Por isso não lhe descontamos o que já foi pago, e lemo-lo como um índice do valor futuro do cliente.
@@ -325,10 +327,10 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 | Tabelas (`outputs/tables/`) | Conteúdo |
 |---|---|
 | `10_tuning_modelos` | AUC em CV e melhores hiperparâmetros |
-| `11_cv_modelos` | Nove métricas por modelo, CV e treino |
+| `11_cv_modelos` | Nove métricas por modelo, CV e treino, e o limiar de F1 máximo de cada um |
 | `11b_limiares_modelo_final` | Precision, recall, F1 por limiar |
 | `11d_selecao_modelo` | Modelo escolhido e justificação |
-| `11e_limiares_cv`, `13b_limiares_holdout_estabelecidos` | Limiar 0,5 e top 20% dos estabelecidos |
+| `11e_limiares_cv`, `13b_limiares_holdout_estabelecidos` | Limiar de F1 máximo (oficial) e top 20% dos estabelecidos |
 | `12_variante_satisfaction` | Efeito do Satisfaction Score |
 | `13_holdout`, `13d_holdout_estabelecidos` | Nove métricas no holdout, com as referências |
 | `13c_calibracao_holdout`, `13e_calibracao_estabelecidos` | P média e churn real por faixa de P |
@@ -340,11 +342,11 @@ O modelo aprende por isso que "cliente recente = churn" e dá a estes clientes P
 
 | Gráficos (`outputs/figures/`) | O que mostra |
 |---|---|
-| `21_cv_modelos` | ROC AUC em CV com as referências |
+| `21_cv_modelos` | F1 em CV com as referências |
 | `22_painel_metricas_cv` | Nove métricas por modelo em CV |
 | `23_sobreajuste` | AUC treino vs CV |
 | `23b_roc_pr_cv`, `23c_matrizes_confusao_cv` | Curvas e matrizes de confusão out-of-fold |
-| `23d_limiar_modelo_final` | Métricas por limiar, com o corte do top 20% |
+| `23d_limiar_modelo_final` | Métricas por limiar, com o limiar de F1 máximo |
 | `24_roc_calibracao`, `24b_painel_metricas_holdout` | ROC, calibração e métricas no holdout |
 | `25_captura_valor`, `26_mapa_prioridade` | Captura de CLTV e mapa P × CLTV |
 | `27_importancia_permutacao` | Importância das variáveis |
@@ -363,6 +365,7 @@ Também gera `outputs/artifacts/final_model.joblib` e, em `data/processed/`, `pr
 | Deixar o `CLTV` fora das features | É usado na priorização, P(churn) × CLTV |
 | Deixar o `Satisfaction Score` fora | Scores 1–2 dão 100% de churn; com ele o AUC sobe para 0,996, sinal de leakage |
 | Remover `Under 30`, `Senior Citizen`, `Dependents`, `Referred a Friend`, `Total Revenue` | Derivações exatas de outras colunas (verificadas a 100%) |
+| Escolher o modelo por F1, cada um no seu limiar de F1 máximo, e usar esse limiar para sinalizar | A decisão é sinalizar ou não; o F1 equilibra recall e precision e o limiar ótimo compara os modelos em pé de igualdade. A ROC AUC fica para o tuning e para a ordenação |
 | Comparar só quatro modelos, com grelhas de tuning pequenas | Cobrem as famílias principais (linear, árvore, bagging, boosting); em versões anteriores, ensembles mais complexos não ganharam ao Gradient Boosting |
 | Usar um só modelo e a P(churn) só nos clientes com tenure > 3 | Nos clientes estabelecidos, um modelo treinado só com eles deu o mesmo AUC e o mesmo Brier |
 | Não usar PCA | As árvores não precisam e a interpretabilidade conta na retenção |

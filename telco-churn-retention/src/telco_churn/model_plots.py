@@ -13,14 +13,14 @@ from matplotlib.ticker import PercentFormatter
 from sklearn.calibration import calibration_curve
 from sklearn.metrics import confusion_matrix, precision_recall_curve, roc_auc_score, roc_curve
 
-from .modelling import BASELINE, BENCHMARK, METRICS, RULE_BASELINE, threshold_table
+from .modelling import BASELINE, BENCHMARK, F1_GRID, METRICS, RULE_BASELINE, threshold_table
 from .style import BG, BLUE, GREEN, GREY, GRID, INK, save_fig
 
 LIGHT_BLUE = "#AFC8FF"
 DARK_BLUE = "#0B2E80"
 CMAP_BLUE = LinearSegmentedColormap.from_list("bg_blue", [BG, BLUE])
 LOWER_IS_BETTER = [m for m, (_, higher) in METRICS.items() if not higher]
-THRESHOLD_GRID = np.linspace(0.05, 0.95, 91).round(2)   # limiares 0,05 a 0,95, de 0,01 em 0,01
+THRESHOLD_GRID = F1_GRID   # limiares 0,05 a 0,95, de 0,01 em 0,01
 
 METRIC_TITLES = {
     "auc": "ROC AUC", "pr_auc": "PR AUC", "brier": "Brier", "log_loss": "Log loss",
@@ -60,20 +60,21 @@ def _annotate_cells(ax, text, dark, fontsize: int = 8) -> None:
 
 # --- Comparação geral --------------------------------------------------------------------
 def plot_cv_comparison(cv: pd.DataFrame, name: str = "21_cv_modelos",
-                       title: str = "AUC em validação cruzada (5-fold, treino)", show: bool = True):
-    """AUC médio ± desvio-padrão por modelo, com as referências (regra de negócio a cinzento,
-    Churn Score IBM a preto, avaliado nos mesmos folds)."""
-    cv = cv.drop(index=BASELINE, errors="ignore").sort_values("auc")
+                       title: str = "F1 em validação cruzada (5-fold, treino; limiar de F1 máximo)",
+                       metric: str = "f1", show: bool = True):
+    """Métrica de seleção (F1) média ± desvio-padrão por modelo, com as referências (regra de
+    negócio a cinzento, Churn Score IBM a preto, avaliado nos mesmos folds)."""
+    cv = cv.drop(index=BASELINE, errors="ignore").sort_values(metric)
     colors = [_color(i) for i in cv.index]
     fig, ax = plt.subplots(figsize=(7.5, 0.42 * len(cv) + 1.2))
-    ax.barh(cv.index, cv["auc"], xerr=cv.get("auc_std"), color=colors, height=0.6,
+    ax.barh(cv.index, cv[metric], xerr=cv.get(f"{metric}_std"), color=colors, height=0.6,
             error_kw={"ecolor": INK, "elinewidth": 1, "capsize": 3})
-    errs = cv["auc_std"] if "auc_std" in cv else pd.Series(0, index=cv.index)
-    for i, (v, e) in enumerate(zip(cv["auc"], errs)):
+    errs = cv[f"{metric}_std"] if f"{metric}_std" in cv else pd.Series(0, index=cv.index)
+    for i, (v, e) in enumerate(zip(cv[metric], errs)):
         ax.text(v + e, i, f"  {v:.3f}", va="center", color=INK, fontsize=8)
-    ax.set_xlim(cv["auc"].min() - 0.03, 1.0)
+    ax.set_xlim(cv[metric].min() - 0.03, 1.0)
     ax.set_title(title)
-    ax.set_xlabel("ROC AUC")
+    ax.set_xlabel(METRIC_TITLES.get(metric, metric))
     save_fig(fig, name, show)
 
 

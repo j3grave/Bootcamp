@@ -60,6 +60,7 @@ def load_bundle(filename: str) -> dict:
 MODEL = load_bundle("final_model.joblib")
 FORM = MODEL["form"]
 COLUMNS = list(FORM)
+F1_CUT = MODEL["f1_cut"]               # limiar oficial: F1 máximo nas previsões out-of-fold
 CAPACITY_CUT = MODEL["capacity_cut"]   # P(churn) do top 20% dos clientes estabelecidos
 
 # Ordem e grupos do formulário (as variáveis que não estão aqui vão para "Outros")
@@ -154,11 +155,12 @@ def _metrics(m: dict) -> str:
                      for k, c in (("AUC", "auc"), ("PR-AUC", "pr_auc"), ("Brier", "brier")))
 
 
-def _capacity_text(p: float) -> str:
-    """Diz se o cliente está dentro da capacidade de contacto (top 20% de risco)."""
-    if p >= CAPACITY_CUT:
-        return f"**dentro do top 20% de risco** dos clientes estabelecidos (P ≥ {_pct(CAPACITY_CUT)})"
-    return f"**fora do top 20% de risco** dos clientes estabelecidos (P < {_pct(CAPACITY_CUT)})"
+def _risk_text(p: float) -> str:
+    """Sinalização pelo limiar oficial (F1 máximo) e, como referência, a capacidade da equipa."""
+    flag = ("**sinalizado como risco de churn**" if p >= F1_CUT else "**não sinalizado**")
+    cap = "dentro" if p >= CAPACITY_CUT else "fora"
+    return (f"{flag} (limiar de F1 máximo: P ≥ {_pct(F1_CUT)}). Referência de capacidade: "
+            f"{cap} do top 20% de risco dos clientes estabelecidos (P ≥ {_pct(CAPACITY_CUT)}).")
 
 
 def discount_chart(p: float, cltv: float, discount: float, months: float, effectiveness: float):
@@ -211,7 +213,7 @@ def assess(cltv, discount, months, effectiveness, *values):
                  f"Segmento de onboarding: **{segment}** (regra de onboarding: contrato e tipo "
                  "de internet). Os clientes novos não entram na prioridade de contacto."]
     else:
-        lines = [f"## P(churn) = {_pct(p)}", f"Prioridade de contacto: {_capacity_text(p)}"]
+        lines = [f"## P(churn) = {_pct(p)}", f"Decisão: {_risk_text(p)}"]
 
     d = scoring.discount_decision(p, float(cltv), float(discount), float(months),
                                   float(effectiveness))
