@@ -116,25 +116,17 @@ Cada notebook tem um script equivalente, e os dois usam as mesmas funções de `
 
 ## Como correr
 
-### 1. Ambiente
+### 1. Ambiente e pipeline
 
 ```bash
 git clone https://github.com/j3grave/Bootcamp.git
-cd Bootcamp/telco-churn-retention
-
-python scripts/setup_env.py    # no Windows, se houver várias versões: py -3.13 scripts/setup_env.py
-
-# Windows:      .venv\Scripts\activate
-# macOS/Linux:  source .venv/bin/activate
+python Bootcamp/telco-churn-retention/scripts/run_pipeline.py
+# no Windows, se houver várias versões de Python: py -3.13 Bootcamp\telco-churn-retention\scripts\run_pipeline.py
 ```
 
-O script cria o `.venv`, instala o `requirements-lock.txt` e o pacote, regista o kernel `telco-churn` dos notebooks e corre o `nbstripout --install`. Com `--app` instala também o Gradio. Se o `.venv` já existir, só atualiza.
+Não é preciso criar nem ativar o `.venv` à mão, e o comando funciona a partir de qualquer pasta. Na primeira vez, o `run_pipeline.py` cria o `.venv` em `telco-churn-retention/`, instala o `requirements-lock.txt` e o pacote, regista o kernel `telco-churn` dos notebooks e corre o `nbstripout --install`. Depois disso corre sempre com o Python do `.venv`, esteja ele ativado ou não. Só volta a instalar se o `requirements-lock.txt` mudar ou se uma instalação anterior tiver ficado a meio.
 
-### 2. Pipeline
-
-```bash
-python scripts/run_pipeline.py
-```
+Para preparar o ambiente sem correr a pipeline (por exemplo, antes de abrir os notebooks): `python scripts/setup_env.py`. Com `--app` instala também o Gradio, para correr a app localmente.
 
 Pergunta no terminal o que correr: fase 1, profiling, fase 2 (normal ou rápida), testes e publicação no Hugging Face. Publicar corre sempre os testes antes; no modo rápido só prepara os ficheiros. Com `--sem-profiling` corre as fases 1 e 2 sem perguntas, como no deploy.
 
@@ -148,7 +140,7 @@ Cada fase também corre sozinha, por ordem, porque cada uma usa os ficheiros da 
 
 A fase 2 demora cerca de 1 a 2 minutos. Para testar alterações depressa: `python scripts/run_modelling.py --rapido` (sem a variante com Satisfaction Score).
 
-### 3. Testes
+### 2. Testes
 
 ```bash
 pytest                          # cerca de 5 s; os do modelo precisam da fase 2
@@ -163,11 +155,12 @@ pytest tests/test_data.py -v    # só os contratos de dados
 | `test_run_pipeline.py` | Ordem das fases e testes obrigatórios antes de publicar |
 | `test_app.py` | Decisão do desconto nos casos limite (P = 0, P = 1, custo = 0, eficácia = 0, empate, valores inválidos) |
 
-### 4. App local
+### 3. App local
 
 ```bash
-pip install gradio==6.31.0
-python app/app.py        # http://127.0.0.1:7860, com o modelo de outputs/artifacts/
+python scripts/setup_env.py --app   # uma vez: junta o Gradio ao .venv
+# ativar o .venv (Windows: .venv\Scripts\activate · macOS/Linux: source .venv/bin/activate)
+python app/app.py                   # http://127.0.0.1:7860, com o modelo de outputs/artifacts/
 ```
 
 ---

@@ -1,6 +1,6 @@
 """Ponto de entrada do projeto: pergunta que fases correr e corre-as por ordem.
 
-Uso, a partir da raiz do projeto:
+Uso (cria o .venv na primeira vez e corre sempre dentro dele, ativado ou não):
     python scripts/run_pipeline.py                  # pergunta no terminal
     python scripts/run_pipeline.py --sem-profiling  # sem perguntas: fases 1 e 2 (usado no deploy)
 """
@@ -80,4 +80,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from setup_env import ensure_venv
+    ensure_venv()
     main()
