@@ -112,33 +112,10 @@ PT = {
     "Pressupostos": "Pressupostos assumidos: CLTV e eficácia do desconto (abrir para alterar)",
     "Restantes": "Outras variáveis (efeito pequeno no modelo; valor típico por omissão)",
 }
-EN = {"Principais": "Main variables",
-      "Pressupostos": "Assumptions: CLTV and discount effectiveness (open to change)",
-      "Restantes": "Other variables (small effect on the model; typical value by default)",
-      "Perfil": "Profile", "Contrato e faturação": "Contract and billing",
-      "Serviços": "Services", "Localização": "Location", "Outros": "Other"}
-# Caixas da decisão de desconto: (português, inglês)
-DECISION_LABELS = [("CLTV do cliente ($)", "Customer CLTV ($)"),
-                   ("Desconto mensal ($)", "Monthly discount ($)"),
-                   ("Duração do desconto (meses)", "Discount length (months)"),
-                   ("Eficácia assumida do desconto", "Assumed discount effectiveness")]
-
-
-def _label(col: str, lang: str = "pt") -> str:
-    """Nome da caixa no idioma escolhido, com ($) nas variáveis monetárias."""
-    name = PT.get(col, col) if lang == "pt" else EN.get(col, col)
+def _label(col: str) -> str:
+    """Nome da caixa em português, com ($) nas variáveis monetárias."""
+    name = PT.get(col, col)
     return f"{name} ($)" if col in MONEY else name
-
-
-def relabel(portuguese: bool):
-    """Troca os nomes das caixas e dos grupos entre português (ligado) e inglês (desligado)."""
-    lang = "pt" if portuguese else "en"
-    i = 0 if lang == "pt" else 1
-    return ([gr.update(label=_label(c, lang)) for c in ORDER]
-            + [gr.update(label=pair[i]) for pair in DECISION_LABELS]
-            + [gr.update(label=_label(g, lang)) for g in GROUPS if GROUPS[g]]
-            + [gr.update(label=_label("Restantes", lang)),
-               gr.update(label=_label("Pressupostos", lang))])
 
 
 def _component(col: str):
@@ -307,24 +284,20 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         "ℹ️ Usamos este modelo e não o Churn Score da IBM porque dá probabilidades calibradas "
         "(Brier mais baixo), de que P(churn) × CLTV e a decisão de desconto precisam, e porque "
         "usa só variáveis conhecidas antes da saída.")
-            lang = gr.Checkbox(value=True, label="Nomes das caixas em português "
-                                                 "(desligar para inglês / untick for English)")
         with gr.Column(scale=1, min_width=160):
             gr.HTML(HEADER_ART)
-    inputs, accordions = [], []
+    inputs = []
     with gr.Row():
         with gr.Column(scale=3):
-            with gr.Accordion(_label("Principais"), open=True) as acc:
-                accordions.append(acc)
+            with gr.Accordion(_label("Principais"), open=True):
                 with gr.Row():
                     inputs += [_component(c) for c in GROUPS["Principais"]]
             chart = gr.Plot(show_label=False, visible=False)   # aparece depois do cálculo
-            with gr.Accordion(_label("Restantes"), open=False) as others:
+            with gr.Accordion(_label("Restantes"), open=False):
                 for group, cols in GROUPS.items():
                     if group == "Principais" or not cols:
                         continue
-                    with gr.Accordion(_label(group), open=True) as acc:
-                        accordions.append(acc)
+                    with gr.Accordion(_label(group), open=True):
                         with gr.Row():
                             inputs += [_component(c) for c in cols]
         with gr.Column(scale=2):
@@ -332,7 +305,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
             discount = gr.Number(value=10, label="Desconto mensal ($)", minimum=0)
             months = gr.Number(value=6, label="Duração do desconto (meses)", minimum=0,
                                precision=0)
-            with gr.Accordion(_label("Pressupostos"), open=False) as assumptions:
+            with gr.Accordion(_label("Pressupostos"), open=False):
                 cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
                                  minimum=0, info="Por omissão, a mediana do treino")
                 effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
@@ -347,8 +320,6 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                                  "que o cliente difere do típico, por isso podem não coincidir "
                                  "com as variáveis principais do modelo (associação, não causa)",
                            interactive=False)
-    lang.change(relabel, inputs=lang,
-                outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others, assumptions])
     run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
               outputs=[risk, decision, factors, chart])
 
