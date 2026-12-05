@@ -29,7 +29,11 @@ if spaces is not None:
 
 import gradio as gr
 import joblib
+import matplotlib
 import pandas as pd
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 # O pacote telco_churn vem copiado para app/ no deploy; localmente usa-se o de src/
@@ -180,6 +184,41 @@ def _capacity_text(p: float) -> str:
     return f"**fora do top 20% de risco** dos clientes estabelecidos (P < {_pct(CAPACITY_CUT)})"
 
 
+def discount_chart(p: float, cltv: float, discount: float, months: float, effectiveness: float):
+    """Desconto mensal máximo que compensa, em função do CLTV, para a P(churn) deste cliente.
+
+    Da regra de decisão: dar se P × eficácia × CLTV > desconto × meses, logo
+    desconto máximo = P × eficácia × CLTV / meses (uma reta que passa na origem).
+    """
+    if months <= 0:
+        return None   # sem duração não há custo: qualquer desconto compensa
+    x_max = max(6500.0, cltv * 1.1)   # 6 500 é o CLTV máximo dos dados
+    slope = p * effectiveness / months
+    fig, ax = plt.subplots(figsize=(6, 3.6))
+    ax.plot([0, x_max], [0, slope * x_max], color=BLUE, lw=2,
+            label="Desconto mensal máximo que compensa")
+    ax.fill_between([0, x_max], 0, [0, slope * x_max], color=BLUE, alpha=0.08)
+    offer = discount * months < p * effectiveness * cltv
+    ax.scatter([cltv], [discount], s=90, zorder=3, color=GREEN if offer else "#2B2B2B",
+               edgecolor="white", linewidth=2, label="Este cliente (desconto proposto)")
+    ax.scatter([cltv], [slope * cltv], s=30, zorder=3, color=BLUE)
+    ax.annotate(f"máx. {_usd(slope * cltv)}/mês", (cltv, slope * cltv),
+                textcoords="offset points", xytext=(-8, 10), ha="right", fontsize=9)
+    ax.set_xlim(0, x_max)
+    ax.set_ylim(0, max(slope * x_max, discount) * 1.15 or 1)
+    ax.set_xlabel("CLTV do cliente ($)")
+    ax.set_ylabel("Desconto mensal ($)")
+    ax.set_title("Abaixo da reta o desconto compensa; acima, não\n"
+                 f"P(churn) {_pct(p)} · eficácia {_pct(effectiveness, 0)} · {months:.0f} meses",
+                 fontsize=10)
+    ax.grid(alpha=0.3)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(loc="upper left", fontsize=8, frameon=False)
+    fig.tight_layout()
+    plt.close(fig)
+    return fig
+
+
 def assess(cltv, discount, months, effectiveness, *values):
     """Separador 'Cliente individual': risco, fatores e decisão de desconto."""
     customer = _customer(values)
@@ -217,7 +256,8 @@ def assess(cltv, discount, months, effectiveness, *values):
     factors = scoring.local_factors(MODEL, customer).assign(
         efeito_em_P=lambda t: t["efeito_em_P"].map(lambda v: ("+" if v >= 0 else "−") + _pct(abs(v))))
     factors.columns = ["Variável", "Valor do cliente", "Valor típico", "Efeito em P(churn)"]
-    return "\n\n".join(lines), decision, factors
+    chart = discount_chart(p, float(cltv), float(discount), float(months), float(effectiveness))
+    return "\n\n".join(lines), decision, factors, chart
 
 
 def score_file(file):
@@ -326,6 +366,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                 run = gr.Button("Calcular", variant="primary")
                 risk = gr.Markdown()
                 decision = gr.Markdown()
+                chart = gr.Plot(show_label=False)
                 gr.Markdown(NOTE, elem_classes="nota")
         factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
                                      "variável tivesse o valor típico. Só aparecem as variáveis em "
@@ -335,7 +376,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         lang.change(relabel, inputs=lang,
                     outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others])
         run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
-                  outputs=[risk, decision, factors])
+                  outputs=[risk, decision, factors, chart])
 
     with gr.Tab("Lote"):
         gr.Markdown(
