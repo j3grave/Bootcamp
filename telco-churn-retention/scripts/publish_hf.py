@@ -15,13 +15,11 @@ import tempfile
 from pathlib import Path
 
 import joblib
-import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from telco_churn import scoring  # noqa: E402
-from telco_churn.config import ARTIFACTS_DIR, DATA_PROCESSED  # noqa: E402
+from telco_churn.config import ARTIFACTS_DIR  # noqa: E402
 
 MODEL = ARTIFACTS_DIR / "final_model.joblib"
 
@@ -44,14 +42,11 @@ def metrics_section(bundle: dict) -> str:
 
 
 def stage_space(staging: Path, bundle: dict) -> None:
-    """Pasta do Space: app/ + pacote telco_churn + CSV de exemplo."""
+    """Pasta do Space: app/ + pacote telco_churn."""
     shutil.copytree(ROOT / "app", staging, dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("__pycache__", "telco_churn"))
     shutil.copytree(ROOT / "src" / "telco_churn", staging / "telco_churn",
                     ignore=shutil.ignore_patterns("__pycache__"))
-    test = pd.read_csv(DATA_PROCESSED / "test.csv", keep_default_na=False, na_values=[""])
-    cols = [scoring.ID_COL, scoring.CLTV_COL] + scoring.input_columns(bundle)
-    test[cols].head(30).to_csv(staging / "exemplo_lote.csv", index=False)
 
 
 def main() -> None:

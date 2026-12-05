@@ -1,15 +1,12 @@
 """App Gradio de retenção: risco de churn e decisão de desconto.
 
-Cliente individual: P(churn), se está no top 20% de risco, fatores e decisão de desconto.
-Lote: CSV com duas listas, clientes estabelecidos (por P(churn) × CLTV) e clientes novos
-(segmento de onboarding; a P(churn) é só indicativa).
+Para um cliente: P(churn), se está no top 20% de risco, fatores e decisão de desconto.
 O modelo vem do Model repo em MODEL_REPO ou, localmente, de outputs/artifacts/.
 
 Correr a partir da raiz do projeto: python app/app.py
 """
 import os
 import sys
-import tempfile
 from pathlib import Path
 
 # O ZeroGPU só arranca com pelo menos uma função @spaces.GPU, mesmo sem usar a GPU.
@@ -131,9 +128,9 @@ def _label(col: str, lang: str = "pt") -> str:
     return f"{name} ($)" if col in MONEY else name
 
 
-def relabel(lang_choice: str):
-    """Troca os nomes das caixas e dos grupos entre português e inglês."""
-    lang = "pt" if lang_choice == "Português" else "en"
+def relabel(portuguese: bool):
+    """Troca os nomes das caixas e dos grupos entre português (ligado) e inglês (desligado)."""
+    lang = "pt" if portuguese else "en"
     i = 0 if lang == "pt" else 1
     return ([gr.update(label=_label(c, lang)) for c in ORDER]
             + [gr.update(label=pair[i]) for pair in DECISION_LABELS]
@@ -257,33 +254,7 @@ def assess(cltv, discount, months, effectiveness, *values):
         efeito_em_P=lambda t: t["efeito_em_P"].map(lambda v: ("+" if v >= 0 else "−") + _pct(abs(v))))
     factors.columns = ["Variável", "Valor do cliente", "Valor típico", "Efeito em P(churn)"]
     chart = discount_chart(p, float(cltv), float(discount), float(months), float(effectiveness))
-    return "\n\n".join(lines), decision, factors, chart
-
-
-def score_file(file):
-    """Separador 'Lote': estabelecidos (por P × CLTV) e novos (onboarding), à parte."""
-    if file is None:
-        raise gr.Error("Escolha primeiro um ficheiro CSV.")
-    try:
-        customers = pd.read_csv(file, keep_default_na=False, na_values=[""])
-        est, new = scoring.score_batch(MODEL, customers)
-    except ValueError as e:
-        raise gr.Error(str(e))
-    folder = Path(tempfile.mkdtemp())
-    est_path, new_path = folder / "lista_prioridade_estabelecidos.csv", folder / "clientes_novos.csv"
-    est.to_csv(est_path, index=False)
-    new.to_csv(new_path, index=False)
-    shown_est = est.head(50).assign(p_churn=lambda t: t["p_churn"].astype(float).round(3),
-                                    perda_esperada=lambda t: t["perda_esperada"].astype(float).round(0))
-    shown_est = shown_est.rename(columns={"CLTV": "CLTV ($)", "perda_esperada": "perda_esperada ($)"})
-    shown_new = new.round({"p_churn_indicativo": 3})
-    summary = (f"**{len(est)} clientes estabelecidos**, ordenados por P(churn) × CLTV · "
-               f"{int(est['top_20_risco'].sum())} no top 20% de risco "
-               f"(P ≥ {_pct(CAPACITY_CUT)}).  \n"
-               f"**{len(new)} clientes novos** (tenure ≤ 3) numa lista à parte, por segmento de "
-               "onboarding: o modelo extrapola nestes clientes.")
-    return (summary, shown_est, shown_new, gr.DownloadButton(value=str(est_path), visible=True),
-            gr.DownloadButton(value=str(new_path), visible=True))
+    return "\n\n".join(lines), decision, factors, gr.Plot(value=chart, visible=chart is not None)
 
 
 NOTE = (
@@ -333,71 +304,49 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
         "ℹ️ Usamos este modelo e não o Churn Score da IBM porque dá probabilidades calibradas "
         "(Brier mais baixo), de que P(churn) × CLTV e a decisão de desconto precisam, e porque "
         "usa só variáveis conhecidas antes da saída.")
-            lang = gr.Radio(["Português", "English"], value="Português",
-                            label="Nomes das caixas / Field names")
+            lang = gr.Checkbox(value=True, label="Nomes das caixas em português "
+                                                 "(desligar para inglês / untick for English)")
         with gr.Column(scale=1, min_width=160):
             gr.HTML(HEADER_ART)
-    with gr.Tab("Cliente individual"):
-        inputs, accordions = [], []
-        with gr.Row():
-            with gr.Column(scale=3):
-                with gr.Accordion(_label("Principais"), open=True) as acc:
-                    accordions.append(acc)
-                    with gr.Row():
-                        inputs += [_component(c) for c in GROUPS["Principais"]]
-                with gr.Accordion(_label("Restantes"), open=False) as others:
-                    for group, cols in GROUPS.items():
-                        if group == "Principais" or not cols:
-                            continue
-                        with gr.Accordion(_label(group), open=True) as acc:
-                            accordions.append(acc)
-                            with gr.Row():
-                                inputs += [_component(c) for c in cols]
-            with gr.Column(scale=2):
-                gr.Markdown("### Decisão de desconto")
-                cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
-                                 minimum=0, info="Por omissão, a mediana do treino")
-                discount = gr.Number(value=10, label="Desconto mensal ($)", minimum=0)
-                months = gr.Number(value=6, label="Duração do desconto (meses)", minimum=0,
-                                   precision=0)
-                effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
-                                          label="Eficácia assumida do desconto",
-                                          info="% dos clientes em risco que ficam por causa dele")
-                run = gr.Button("Calcular", variant="primary")
-                risk = gr.Markdown()
-                decision = gr.Markdown()
-                chart = gr.Plot(show_label=False)
-                gr.Markdown(NOTE, elem_classes="nota")
-        factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
-                                     "variável tivesse o valor típico. Só aparecem as variáveis em "
-                                     "que o cliente difere do típico, por isso podem não coincidir "
-                                     "com as variáveis principais do modelo (associação, não causa)",
-                               interactive=False)
-        lang.change(relabel, inputs=lang,
-                    outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others])
-        run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
-                  outputs=[risk, decision, factors, chart])
-
-    with gr.Tab("Lote"):
-        gr.Markdown(
-            "Carregue um CSV com uma linha por cliente e as colunas `Customer ID`, `CLTV` e as "
-            f"{len(COLUMNS)} variáveis do formulário (por exemplo, `data/processed/test.csv`). "
-            "Devolve duas listas:\n\n"
-            "- **Clientes estabelecidos** (tenure > 3), ordenados por **perda esperada = "
-            "P(churn) × CLTV** e marcados quando estão no top 20% de risco;\n"
-            "- **Clientes novos** (tenure ≤ 3), à parte, por segmento de onboarding. A P(churn) "
-            "aparece só como valor indicativo: nestes clientes o modelo extrapola.")
-        upload = gr.File(label="CSV de clientes", file_types=[".csv"])
-        go = gr.Button("Pontuar lote", variant="primary")
-        summary = gr.Markdown()
-        table = gr.Dataframe(label="Clientes estabelecidos — primeiros 50 da lista de prioridade",
-                             interactive=False)
-        download = gr.DownloadButton("Descarregar lista de prioridade (CSV)", visible=False)
-        new_table = gr.Dataframe(label="⚠️ Clientes novos (tenure ≤ 3) — regra de onboarding; "
-                                       "P(churn) só indicativa (extrapolação)", interactive=False)
-        download_new = gr.DownloadButton("Descarregar clientes novos (CSV)", visible=False)
-        go.click(score_file, inputs=upload,
-                 outputs=[summary, table, new_table, download, download_new])
+    inputs, accordions = [], []
+    with gr.Row():
+        with gr.Column(scale=3):
+            with gr.Accordion(_label("Principais"), open=True) as acc:
+                accordions.append(acc)
+                with gr.Row():
+                    inputs += [_component(c) for c in GROUPS["Principais"]]
+            with gr.Accordion(_label("Restantes"), open=False) as others:
+                for group, cols in GROUPS.items():
+                    if group == "Principais" or not cols:
+                        continue
+                    with gr.Accordion(_label(group), open=True) as acc:
+                        accordions.append(acc)
+                        with gr.Row():
+                            inputs += [_component(c) for c in cols]
+        with gr.Column(scale=2):
+            gr.Markdown("### Decisão de desconto")
+            cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
+                             minimum=0, info="Por omissão, a mediana do treino")
+            discount = gr.Number(value=10, label="Desconto mensal ($)", minimum=0)
+            months = gr.Number(value=6, label="Duração do desconto (meses)", minimum=0,
+                               precision=0)
+            effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
+                                      label="Eficácia assumida do desconto",
+                                      info="% dos clientes em risco que ficam por causa dele")
+            run = gr.Button("Calcular", variant="primary")
+            risk = gr.Markdown()
+            decision = gr.Markdown()
+            chart = gr.Plot(show_label=False, visible=False)   # aparece depois do cálculo
+            gr.Markdown(NOTE, elem_classes="nota")
+    factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
+                                 "variável tivesse o valor típico. Só aparecem as variáveis em "
+                                 "que o cliente difere do típico, por isso podem não coincidir "
+                                 "com as variáveis principais do modelo (associação, não causa)",
+                           interactive=False)
+    lang.change(relabel, inputs=lang,
+                outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others])
+    run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
+              outputs=[risk, decision, factors, chart])
 
 
 if __name__ == "__main__":
