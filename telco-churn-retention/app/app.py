@@ -157,7 +157,7 @@ def _metrics(m: dict) -> str:
 
 def _risk_text(p: float) -> str:
     """Sinalização pelo limiar oficial (F1 máximo) e, como referência, a capacidade da equipa."""
-    flag = ("**sinalizado como risco de churn**" if p >= F1_CUT else "**não sinalizado**")
+    flag = "sinalizado como risco de churn" if p >= F1_CUT else "não sinalizado"
     cap = "dentro" if p >= CAPACITY_CUT else "fora"
     return (f"{flag} (limiar de F1 máximo: P ≥ {_pct(F1_CUT)}). Referência de capacidade: "
             f"{cap} do top 20% de risco dos clientes estabelecidos (P ≥ {_pct(CAPACITY_CUT)}).")
@@ -198,51 +198,41 @@ def discount_chart(p: float, cltv: float, discount: float, months: float, effect
     return fig
 
 
-def recommendations(customer: pd.DataFrame, p: float, new_customer: bool, d: dict,
-                    cltv: float, months: float, effectiveness: float) -> str:
-    """Recomendações para o contacto com este cliente, a partir das regras da análise.
+# Alavancas tiradas da análise (churn dos clientes estabelecidos no treino), da de maior para a
+# de menor impacto: diferença de churn entre quem tem a característica e quem não a tem.
+LEVERS = [
+    (lambda c: c["Contract"] == "Month-to-Month",
+     "Propor a passagem para um **contrato de 1 ou 2 anos** "
+     "(churn de 42% no contrato mensal, contra 11% e 2%)."),
+    (lambda c: (c["Internet Type"] == "Fiber Optic" and c["Online Security"] == "No"
+                and c["Premium Tech Support"] == "No"),
+     "Oferecer **Online Security e Premium Tech Support** "
+     "(churn de 47% na fibra sem nenhum dos dois, contra 23%)."),
+    (lambda c: c["Monthly Charge"] > 74,
+     "**Rever o tarifário:** a mensalidade está no escalão mais caro "
+     "(churn de 31% acima de $74, contra 6% a 17%)."),
+    (lambda c: c["Number of Referrals"] == 0,
+     "Convidar para o **programa de recomendações** "
+     "(churn de 26% sem recomendações, contra 18%)."),
+]
 
-    As taxas entre parênteses são o churn dos clientes estabelecidos (tenure > 3) do treino.
-    São associações, não efeitos causais: hipóteses a testar com um grupo de controlo.
+
+def recommendations(customer: pd.DataFrame, new_customer: bool) -> str:
+    """As 3 recomendações de maior impacto no churn que se aplicam a este cliente.
+
+    São associações nos dados, não efeitos causais: hipóteses a testar com um grupo de controlo.
     """
     c = customer.iloc[0]
+    items = []
     if new_customer:
         segment = retention.onboarding_segment(customer).iloc[0]
-        step = (f"**Seguir o {segment.lower()}.**" if segment.startswith("Onboarding")
-                else "**Sem onboarding específico** (contrato de 1 ou 2 anos).")
-        items = [f"{step} Nos clientes com até 3 meses de casa, a P(churn) não serve para "
-                 "priorizar (ver acima)."]
-    else:
-        items = [("**Contactar de forma proativa:** o cliente está acima do limiar de decisão."
-                  if p >= F1_CUT else
-                  "**Sem contacto proativo para já:** o risco está abaixo do limiar de decisão. "
-                  "Usar as sugestões abaixo na próxima interação ou na renovação.")]
-    max_discount = p * effectiveness * cltv / months if months > 0 else None
-    note = " _(indicativo: cliente novo)_" if new_customer else ""
-    if d["dar_desconto"]:
-        items.append((f"**Oferecer o desconto proposto** (compensa até "
-                      f"{_usd(max_discount)}/mês durante {months:.0f} meses)." if max_discount
-                      else "**Oferecer o desconto proposto.**") + note)
-    elif max_discount is not None:
-        items.append(f"**Não oferecer este desconto:** só compensa até {_usd(max_discount)}/mês "
-                     f"durante {months:.0f} meses." + note)
-    # Alavancas tiradas da análise exploratória (churn dos estabelecidos no treino)
-    if c["Contract"] == "Month-to-Month":
-        items.append("Propor a passagem para um **contrato de 1 ou 2 anos** "
-                     "(churn de 42% no contrato mensal, contra 11% e 2%).")
-    if (c["Internet Type"] == "Fiber Optic" and c["Online Security"] == "No"
-            and c["Premium Tech Support"] == "No"):
-        items.append("Oferecer **Online Security e Premium Tech Support** "
-                     "(churn de 47% na fibra sem nenhum dos dois, contra 23%).")
-    if c["Number of Referrals"] == 0:
-        items.append("Convidar para o **programa de recomendações** "
-                     "(churn de 26% sem recomendações, contra 18%).")
-    if c["Monthly Charge"] > 74:
-        items.append("**Rever o tarifário:** a mensalidade está no escalão mais caro "
-                     "(churn de 31% acima de $74, contra 6% a 17%).")
-    if len(items) == 2 and not new_customer:
+        items.append(f"**Seguir o {segment.lower()}** (cliente com até 3 meses de casa)."
+                     if segment.startswith("Onboarding")
+                     else "**Sem onboarding específico** (contrato de 1 ou 2 anos).")
+    items += [text for applies, text in LEVERS if applies(c)]
+    if not items:
         items.append(f"{retention.ACTION_ORDER[2]}.")
-    lines = [f"{i}. {s}" for i, s in enumerate(items, 1)]
+    lines = [f"{i}. {s}" for i, s in enumerate(items[:3], 1)]
     return ("### Recomendações para este cliente\n\n" + "\n".join(lines) + "\n\n"
             "_As percentagens são o churn dos clientes com mais de 3 meses de casa, no treino. "
             "São associações, não efeitos garantidos: testar cada ação com um grupo de controlo "
@@ -264,7 +254,7 @@ def assess(cltv, discount, months, effectiveness, *values):
                  f"Segmento de onboarding: **{segment}** (regra de onboarding: contrato e tipo "
                  "de internet). Os clientes novos não entram na prioridade de contacto."]
     else:
-        lines = [f"## P(churn) = {_pct(p)}", f"Decisão: {_risk_text(p)}"]
+        lines = [f"## P(churn) = {_pct(p)}"]
 
     d = scoring.discount_decision(p, float(cltv), float(discount), float(months),
                                   float(effectiveness))
@@ -278,19 +268,17 @@ def assess(cltv, discount, months, effectiveness, *values):
         f"{_usd(cltv)} = **{_usd(d['ganho_esperado'])}**\n"
         f"- Custo = desconto × meses = {_usd(discount)} × {months:.0f} = **{_usd(d['custo'])}**\n"
         f"- Valor líquido esperado: **{'+' if d['valor_liquido'] >= 0 else '−'}"
-        f"{_usd(abs(d['valor_liquido']))}**\n\n"
-        + ("Em média, o desconto recupera mais valor do que custa." if d["dar_desconto"] else
-           "O risco ou o valor do cliente não chegam para pagar o desconto: "
-           "procure uma ação mais barata ou reduza o desconto.")
+        f"{_usd(abs(d['valor_liquido']))}**"
     )
     factors = scoring.local_factors(MODEL, customer).assign(
         efeito_em_P=lambda t: t["efeito_em_P"].map(lambda v: ("+" if v >= 0 else "−") + _pct(abs(v))))
     factors.columns = ["Variável", "Valor do cliente", "Valor típico", "Efeito em P(churn)"]
     chart = discount_chart(p, float(cltv), float(discount), float(months), float(effectiveness))
-    recs = recommendations(customer, p, new_customer, d, float(cltv), float(months),
-                           float(effectiveness))
+    recs = recommendations(customer, new_customer)
+    notes = NOTE if new_customer else f"Sinalização: {_risk_text(p)}\n\n{NOTE}"
     return ("\n\n".join(lines), decision, factors,
-            gr.Plot(value=chart, visible=chart is not None), gr.Markdown(value=recs, visible=True))
+            gr.Plot(value=chart, visible=chart is not None), gr.Markdown(value=recs, visible=True),
+            notes)
 
 
 NOTE = (
@@ -306,7 +294,8 @@ THEME = gr.themes.Base(primary_hue="blue", neutral_hue="slate").set(
 CSS = f"""
 h1, h2 {{ color: {BLUE}; }}
 .gradio-container {{ max-width: 1200px !important; }}
-.nota {{ border-left: 4px solid {GREEN}; padding-left: 12px; }}
+.nota {{ border-left: 4px solid {GREEN}; padding-left: 12px; font-size: 0.85em; }}
+.rodape {{ font-size: 0.8em; opacity: 0.7; }}
 .block.recomendacoes {{ border: 1px solid {BLUE}; border-radius: 10px; padding: 4px 16px; }}
 .veredito {{ font-size: 1.6em; font-weight: 700; padding: 14px 18px; border-radius: 10px;
              margin-bottom: 8px; }}
@@ -316,7 +305,7 @@ h1, h2 {{ color: {BLUE}; }}
 
 HEADER_ART = f"""
 <svg viewBox="0 0 220 160" role="img" aria-label="Antena de telecomunicações a emitir sinal"
-     style="width:100%;max-width:220px;display:block;margin-left:auto">
+     style="width:100%;max-width:120px;display:block;margin-left:auto">
   <rect width="220" height="160" rx="14" fill="{BLACK}"/>
   <g fill="none" stroke="{GREEN}" stroke-width="5" stroke-linecap="round">
     <path d="M86 52 a34 34 0 0 0 0 40"/><path d="M134 52 a34 34 0 0 1 0 40"/>
@@ -329,18 +318,10 @@ HEADER_ART = f"""
   <circle cx="110" cy="72" r="9" fill="{GREEN}"/>
 </svg>"""
 
-with gr.Blocks(title="Retenção de clientes — Telco") as demo:
+with gr.Blocks(title="Simulador de retenção de clientes") as demo:
     with gr.Row(equal_height=True):
         with gr.Column(scale=4):
-            header = gr.Markdown(
-        f"# Retenção de clientes — risco de churn\n"
-        f"Modelo **{MODEL['name']}**. Holdout, clientes estabelecidos (tenure > 3): "
-        f"{_metrics(MODEL['holdout_estabelecidos'])}; Churn Score IBM nos mesmos clientes: "
-        f"{_metrics(MODEL['benchmark_holdout_estabelecidos'])}. "
-        "Dados sintéticos IBM (Telco, Califórnia).\n\n"
-        "ℹ️ Usamos este modelo e não o Churn Score da IBM porque dá probabilidades calibradas "
-        "(Brier mais baixo), de que P(churn) × CLTV e a decisão de desconto precisam, e porque "
-        "usa só variáveis conhecidas antes da saída.")
+            gr.Markdown("# Simulador de retenção de clientes")
         with gr.Column(scale=1, min_width=160):
             gr.HTML(HEADER_ART)
     inputs = []
@@ -372,14 +353,17 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
             run = gr.Button("Calcular", variant="primary")
             risk = gr.Markdown()
             decision = gr.Markdown()
-            gr.Markdown(NOTE, elem_classes="nota")
+            notes = gr.Markdown(NOTE, elem_classes="nota")
     factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
                                  "variável tivesse o valor típico. Só aparecem as variáveis em "
                                  "que o cliente difere do típico, por isso podem não coincidir "
                                  "com as variáveis principais do modelo (associação, não causa)",
                            interactive=False)
     run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
-              outputs=[risk, decision, factors, chart, recs])
+              outputs=[risk, decision, factors, chart, recs, notes])
+    gr.Markdown(f"Nota: modelo {MODEL['name']}. Holdout, clientes estabelecidos (tenure > 3): "
+                f"{_metrics(MODEL['holdout_estabelecidos'])}. "
+                "Dados sintéticos IBM (Telco, Califórnia).", elem_classes="rodape")
 
 
 if __name__ == "__main__":

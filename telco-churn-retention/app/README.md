@@ -1,5 +1,5 @@
 ---
-title: Retenção de Clientes Telco
+title: Simulador de retenção de clientes
 emoji: 📉
 colorFrom: blue
 colorTo: green
@@ -11,7 +11,7 @@ pinned: false
 short_description: Risco de churn e decisão de desconto (EDSB 2026)
 ---
 
-# Retenção de clientes — risco de churn
+# Simulador de retenção de clientes
 
 App do projeto Telco Customer Churn (EDSB 2026, NOVA IMS).
 
