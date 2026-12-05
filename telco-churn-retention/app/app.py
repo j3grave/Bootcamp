@@ -198,6 +198,57 @@ def discount_chart(p: float, cltv: float, discount: float, months: float, effect
     return fig
 
 
+def recommendations(customer: pd.DataFrame, p: float, new_customer: bool, d: dict,
+                    cltv: float, months: float, effectiveness: float) -> str:
+    """Recomendações para o contacto com este cliente, a partir das regras da análise.
+
+    As taxas entre parênteses são o churn dos clientes estabelecidos (tenure > 3) do treino.
+    São associações, não efeitos causais: hipóteses a testar com um grupo de controlo.
+    """
+    c = customer.iloc[0]
+    if new_customer:
+        segment = retention.onboarding_segment(customer).iloc[0]
+        step = (f"**Seguir o {segment.lower()}.**" if segment.startswith("Onboarding")
+                else "**Sem onboarding específico** (contrato de 1 ou 2 anos).")
+        items = [f"{step} Nos clientes com até 3 meses de casa, a P(churn) não serve para "
+                 "priorizar (ver acima)."]
+    else:
+        items = [("**Contactar de forma proativa:** o cliente está acima do limiar de decisão."
+                  if p >= F1_CUT else
+                  "**Sem contacto proativo para já:** o risco está abaixo do limiar de decisão. "
+                  "Usar as sugestões abaixo na próxima interação ou na renovação.")]
+    max_discount = p * effectiveness * cltv / months if months > 0 else None
+    note = " _(indicativo: cliente novo)_" if new_customer else ""
+    if d["dar_desconto"]:
+        items.append((f"**Oferecer o desconto proposto** (compensa até "
+                      f"{_usd(max_discount)}/mês durante {months:.0f} meses)." if max_discount
+                      else "**Oferecer o desconto proposto.**") + note)
+    elif max_discount is not None:
+        items.append(f"**Não oferecer este desconto:** só compensa até {_usd(max_discount)}/mês "
+                     f"durante {months:.0f} meses." + note)
+    # Alavancas tiradas da análise exploratória (churn dos estabelecidos no treino)
+    if c["Contract"] == "Month-to-Month":
+        items.append("Propor a passagem para um **contrato de 1 ou 2 anos** "
+                     "(churn de 42% no contrato mensal, contra 11% e 2%).")
+    if (c["Internet Type"] == "Fiber Optic" and c["Online Security"] == "No"
+            and c["Premium Tech Support"] == "No"):
+        items.append("Oferecer **Online Security e Premium Tech Support** "
+                     "(churn de 47% na fibra sem nenhum dos dois, contra 23%).")
+    if c["Number of Referrals"] == 0:
+        items.append("Convidar para o **programa de recomendações** "
+                     "(churn de 26% sem recomendações, contra 18%).")
+    if c["Monthly Charge"] > 74:
+        items.append("**Rever o tarifário:** a mensalidade está no escalão mais caro "
+                     "(churn de 31% acima de $74, contra 6% a 17%).")
+    if len(items) == 2 and not new_customer:
+        items.append(f"{retention.ACTION_ORDER[2]}.")
+    lines = [f"{i}. {s}" for i, s in enumerate(items, 1)]
+    return ("### Recomendações para este cliente\n\n" + "\n".join(lines) + "\n\n"
+            "_As percentagens são o churn dos clientes com mais de 3 meses de casa, no treino. "
+            "São associações, não efeitos garantidos: testar cada ação com um grupo de controlo "
+            "antes de a generalizar._")
+
+
 def assess(cltv, discount, months, effectiveness, *values):
     """Separador 'Cliente individual': risco, fatores e decisão de desconto."""
     customer = _customer(values)
@@ -236,7 +287,10 @@ def assess(cltv, discount, months, effectiveness, *values):
         efeito_em_P=lambda t: t["efeito_em_P"].map(lambda v: ("+" if v >= 0 else "−") + _pct(abs(v))))
     factors.columns = ["Variável", "Valor do cliente", "Valor típico", "Efeito em P(churn)"]
     chart = discount_chart(p, float(cltv), float(discount), float(months), float(effectiveness))
-    return "\n\n".join(lines), decision, factors, gr.Plot(value=chart, visible=chart is not None)
+    recs = recommendations(customer, p, new_customer, d, float(cltv), float(months),
+                           float(effectiveness))
+    return ("\n\n".join(lines), decision, factors,
+            gr.Plot(value=chart, visible=chart is not None), gr.Markdown(value=recs, visible=True))
 
 
 NOTE = (
@@ -253,6 +307,7 @@ CSS = f"""
 h1, h2 {{ color: {BLUE}; }}
 .gradio-container {{ max-width: 1200px !important; }}
 .nota {{ border-left: 4px solid {GREEN}; padding-left: 12px; }}
+.block.recomendacoes {{ border: 1px solid {BLUE}; border-radius: 10px; padding: 4px 16px; }}
 .veredito {{ font-size: 1.6em; font-weight: 700; padding: 14px 18px; border-radius: 10px;
              margin-bottom: 8px; }}
 .veredito.sim {{ background: {GREEN}; color: {BLACK}; }}
@@ -295,6 +350,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                 with gr.Row():
                     inputs += [_component(c) for c in GROUPS["Principais"]]
             chart = gr.Plot(show_label=False, visible=False)   # aparece depois do cálculo
+            recs = gr.Markdown(visible=False, elem_classes="recomendacoes")
             with gr.Accordion(_label("Restantes"), open=False):
                 for group, cols in GROUPS.items():
                     if group == "Principais" or not cols:
@@ -323,7 +379,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                                  "com as variáveis principais do modelo (associação, não causa)",
                            interactive=False)
     run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
-              outputs=[risk, decision, factors, chart])
+              outputs=[risk, decision, factors, chart, recs])
 
 
 if __name__ == "__main__":
