@@ -98,7 +98,7 @@ def cv_plots(d, cv_table, oof, best, cut) -> None:
     model_plots.plot_overfitting(cv_table.drop(index=modelling.REFERENCES), show=False)
     model_plots.plot_roc_pr(y, oof, best=best, show=False)
     model_plots.plot_confusion_matrices(y, oof, show=False)
-    modelling.threshold_table(y, oof[best]).to_csv(
+    modelling.threshold_table(y, oof[best], thresholds=model_plots.THRESHOLD_GRID).to_csv(
         TAB_DIR / "11b_limiares_modelo_final.csv"
     )
     modelling.threshold_table(

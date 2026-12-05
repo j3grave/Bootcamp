@@ -20,7 +20,7 @@ LIGHT_BLUE = "#AFC8FF"
 DARK_BLUE = "#0B2E80"
 CMAP_BLUE = LinearSegmentedColormap.from_list("bg_blue", [BG, BLUE])
 LOWER_IS_BETTER = [m for m, (_, higher) in METRICS.items() if not higher]
-THRESHOLD_GRID = np.linspace(0.05, 0.95, 91)   # limiares do gráfico de métricas por limiar
+THRESHOLD_GRID = np.linspace(0.05, 0.95, 91).round(2)   # limiares 0,05 a 0,95, de 0,01 em 0,01
 
 METRIC_TITLES = {
     "auc": "ROC AUC", "pr_auc": "PR AUC", "brier": "Brier", "log_loss": "Log loss",
