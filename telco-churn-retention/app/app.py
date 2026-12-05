@@ -109,9 +109,11 @@ PT = {
     "Perfil": "Perfil", "Contrato e faturação": "Contrato e faturação", "Serviços": "Serviços",
     "Localização": "Localização", "Outros": "Outros",
     "Principais": "Variáveis principais",
+    "Pressupostos": "Pressupostos assumidos: CLTV e eficácia do desconto (abrir para alterar)",
     "Restantes": "Outras variáveis (efeito pequeno no modelo; valor típico por omissão)",
 }
 EN = {"Principais": "Main variables",
+      "Pressupostos": "Assumptions: CLTV and discount effectiveness (open to change)",
       "Restantes": "Other variables (small effect on the model; typical value by default)",
       "Perfil": "Profile", "Contrato e faturação": "Contract and billing",
       "Serviços": "Services", "Localização": "Location", "Outros": "Other"}
@@ -135,7 +137,8 @@ def relabel(portuguese: bool):
     return ([gr.update(label=_label(c, lang)) for c in ORDER]
             + [gr.update(label=pair[i]) for pair in DECISION_LABELS]
             + [gr.update(label=_label(g, lang)) for g in GROUPS if GROUPS[g]]
-            + [gr.update(label=_label("Restantes", lang))])
+            + [gr.update(label=_label("Restantes", lang)),
+               gr.update(label=_label("Pressupostos", lang))])
 
 
 def _component(col: str):
@@ -315,6 +318,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                 accordions.append(acc)
                 with gr.Row():
                     inputs += [_component(c) for c in GROUPS["Principais"]]
+            chart = gr.Plot(show_label=False, visible=False)   # aparece depois do cálculo
             with gr.Accordion(_label("Restantes"), open=False) as others:
                 for group, cols in GROUPS.items():
                     if group == "Principais" or not cols:
@@ -325,18 +329,18 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                             inputs += [_component(c) for c in cols]
         with gr.Column(scale=2):
             gr.Markdown("### Decisão de desconto")
-            cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
-                             minimum=0, info="Por omissão, a mediana do treino")
             discount = gr.Number(value=10, label="Desconto mensal ($)", minimum=0)
             months = gr.Number(value=6, label="Duração do desconto (meses)", minimum=0,
                                precision=0)
-            effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
-                                      label="Eficácia assumida do desconto",
-                                      info="% dos clientes em risco que ficam por causa dele")
+            with gr.Accordion(_label("Pressupostos"), open=False) as assumptions:
+                cltv = gr.Number(value=round(MODEL["cltv_median"]), label="CLTV do cliente ($)",
+                                 minimum=0, info="Por omissão, a mediana do treino")
+                effectiveness = gr.Slider(0, 1, value=0.3, step=0.05,
+                                          label="Eficácia assumida do desconto",
+                                          info="% dos clientes em risco que ficam por causa dele")
             run = gr.Button("Calcular", variant="primary")
             risk = gr.Markdown()
             decision = gr.Markdown()
-            chart = gr.Plot(show_label=False, visible=False)   # aparece depois do cálculo
             gr.Markdown(NOTE, elem_classes="nota")
     factors = gr.Dataframe(label="Fatores deste cliente: quanto mudaria a P(churn) se cada "
                                  "variável tivesse o valor típico. Só aparecem as variáveis em "
@@ -344,7 +348,7 @@ with gr.Blocks(title="Retenção de clientes — Telco") as demo:
                                  "com as variáveis principais do modelo (associação, não causa)",
                            interactive=False)
     lang.change(relabel, inputs=lang,
-                outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others])
+                outputs=[*inputs, cltv, discount, months, effectiveness, *accordions, others, assumptions])
     run.click(assess, inputs=[cltv, discount, months, effectiveness, *inputs],
               outputs=[risk, decision, factors, chart])
 
