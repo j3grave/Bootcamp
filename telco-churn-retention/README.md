@@ -119,9 +119,9 @@ Cada notebook tem um script equivalente, e os dois usam as mesmas funções de `
 ### 1. Ambiente e pipeline
 
 ```bash
-git clone https://github.com/j3grave/Bootcamp.git
-python Bootcamp/telco-churn-retention/scripts/run_pipeline.py
-# no Windows, se houver várias versões de Python: py -3.13 Bootcamp\telco-churn-retention\scripts\run_pipeline.py
+git clone https://github.com/j3grave/EDSB26_G1.git
+python EDSB26_G1/telco-churn-retention/scripts/run_pipeline.py
+# no Windows, se houver várias versões de Python: py -3.13 EDSB26_G1\telco-churn-retention\scripts\run_pipeline.py
 ```
 
 Não é preciso criar nem ativar o `.venv` à mão, e o comando funciona a partir de qualquer pasta. Na primeira vez, o `run_pipeline.py` cria o `.venv` em `telco-churn-retention/`, instala o `requirements-lock.txt` e o pacote, regista o kernel `telco-churn` dos notebooks e corre o `nbstripout --install`. Depois disso corre sempre com o Python do `.venv`, esteja ele ativado ou não. Só volta a instalar se o `requirements-lock.txt` mudar ou se uma instalação anterior tiver ficado a meio.

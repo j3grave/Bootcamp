@@ -21,6 +21,6 @@ Os clientes com tenure ≤ 3 não entram na prioridade de contacto. No treino, t
 
 **Desconto:** oferecer se P(churn) × eficácia × CLTV > desconto mensal × meses. A eficácia é um pressuposto: o modelo prevê o risco de saída, não o efeito do desconto.
 
-O modelo vem do Model repo indicado em `MODEL_REPO`; o *model card* desse repositório tem os dados, as métricas e as limitações. Código: <https://github.com/j3grave/Bootcamp/tree/main/telco-churn-retention>.
+O modelo vem do Model repo indicado em `MODEL_REPO`; o *model card* desse repositório tem os dados, as métricas e as limitações. Código: <https://github.com/j3grave/EDSB26_G1/tree/main/telco-churn-retention>.
 
 Esta pasta é publicada pelo `deploy-hf.yml` depois de a pipeline e os testes passarem; o pacote `telco_churn` é copiado de `src/` no deploy.
