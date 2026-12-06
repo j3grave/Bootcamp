@@ -71,7 +71,7 @@ def stage_cv(d):
     step(f"Modelo escolhido: {reason}")
 
     # Limiar oficial: o de F1 máximo do modelo escolhido, nas previsões out-of-fold do treino.
-    # O top 20% dos estabelecidos (capacidade da equipa) fica como referência.
+    # O top 20% dos estabelecidos (capacidade da equipa) fica como referência, escolha manual da equipa, um valor que achamos relevante.
     # Os dois são fixados aqui e aplicados depois ao holdout e à app.
     est = features.is_established(d.train).to_numpy()
     cut = modelling.capacity_threshold(oof[best][est])

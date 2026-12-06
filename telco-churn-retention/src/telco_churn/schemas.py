@@ -19,7 +19,7 @@ REPORT_PATH = TAB_DIR / "00_validacao_dados.csv"
 
 # Valores de referência das estatísticas (aviso, não erro)
 EXPECTED_ROWS = 7043          # clientes no extrato IBM (Q3)
-ROWS_TOLERANCE = 0.05         # ± 5% de linhas
+ROWS_TOLERANCE = 0.005         # ± 5% de linhas
 EXPECTED_CHURN_RATE = 0.284   # Churned / (Churned + Stayed) no extrato de referência
 CHURN_RATE_TOLERANCE = 0.03   # ± 3 pontos percentuais
 MAX_MISSING_PCT = 0.05        # % máxima de valores em falta por coluna
